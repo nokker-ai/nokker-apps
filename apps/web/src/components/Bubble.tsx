@@ -1,3 +1,5 @@
+import { notifySender } from "../notify/model.js";
+import { isClosedTask } from "@nokker-apps/sdk";
 import React, { useLayoutEffect, useRef } from "react";
 import type { Bubble as BubbleT, Thread, TransferMode } from "@nokker-apps/sdk";
 import { bubbleTheme } from "@nokker-apps/brand";
@@ -43,7 +45,8 @@ export function Bubble(p: BubbleProps): React.ReactElement {
   const working = b.status === "working";
   const now = useNow(b.kind === "timer" && b.status !== "done");
   const ref = useRef<HTMLElement>(null);
-  const readOnly = b.shared === true;
+  // Partagée d'un autre fil, ou `task` fermée (conservée pour relire étapes et code) : aucun bouton d'action, « Masquer » seulement.
+  const readOnly = b.shared === true || isClosedTask(b);
   const { members } = useStore();
 
   // Vol vers l'onglet Crew : on calcule la translation au moment où la bulle part.
@@ -127,7 +130,7 @@ export function Bubble(p: BubbleProps): React.ReactElement {
           </button>
         </div>
       </div>
-      <h3 className="bubble-title">{b.kind === "notify" ? tr("{0} is writing to you", b.title) : title}</h3>
+      <h3 className="bubble-title">{b.kind === "notify" ? tr("{0} is writing to you", notifySender(b.state.from_title, b.title)) : title}</h3>
       </div>
 
       {p.popover === "share" ? (

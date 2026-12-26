@@ -7,7 +7,7 @@
  * has no queue). Read only for a child (`right: read`). Append-only: nothing is edited or deleted here.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { addressedAgent, NokkerApiError, type HouseAgent, type HouseMessage, type HouseView as View, type NokkerClient, type NokkerEvent } from "@nokker-apps/sdk";
+import { addressedAgent, NokkerApiError, unavailableHint, type HouseAgent, type HouseMessage, type HouseView as View, type NokkerClient, type NokkerEvent } from "@nokker-apps/sdk";
 import { shellLang, tr } from "../i18n/index.js";
 import { Icon } from "../icons.js";
 
@@ -155,14 +155,14 @@ export function HouseView({ client, onEvent, toast }: { client: NokkerClient; on
                 className={`house-avatar ${busyNow ? "working" : ""} ${a.available ? "" : "off"}`}
                 onClick={() => mention(a)}
                 disabled={!canWrite || !a.may_address}
-                aria-label={`${a.name} — ${a.role}${busyNow ? ` — ${tr("working")}` : ""}${a.available ? "" : ` — ${tr("not available")}`}`}
-                title={a.role}
+                aria-label={`${a.name} — ${a.role}${busyNow ? ` — ${tr("working")}` : ""}${a.available ? "" : ` — ${unavailableHint(a, lang) ?? tr("not available")}`}`}
+                title={!a.available ? unavailableHint(a, lang) ?? a.role : a.role}
               >
                 <span className="house-face" aria-hidden="true">
                   {initials(a.name)}
                 </span>
                 <span className="house-name">{a.name}</span>
-                {busyNow ? <span className="house-state">{tr("working")}</span> : !a.available ? <span className="house-state">{tr("not available")}</span> : null}
+                {busyNow ? <span className="house-state">{tr("working")}</span> : !a.available ? <span className="house-state" data-unavailable={a.unavailable_reason ?? ""}>{unavailableHint(a, lang) ?? tr("not available")}</span> : null}
               </button>
             </li>
           );

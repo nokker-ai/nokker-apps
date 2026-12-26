@@ -57,3 +57,5 @@
     padding: 0 12px;
   }
 }
+
+.listen-btn:disabled { opacity: .55; cursor: not-allowed; }

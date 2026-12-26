@@ -8,6 +8,8 @@
 import type { ServerResponse } from "node:http";
 import { DEMO_SPEECH_MP3_B64 } from "./speech-demo-mp3.js";
 import type { MockState } from "./state.js";
+import { accountMock } from "./account.js";
+import { termsLangOf } from "./onboarding.js";
 
 export const SPEECH_MAX_CHARS = 4000;
 const MP3 = Buffer.from(DEMO_SPEECH_MP3_B64, "base64");
@@ -20,8 +22,13 @@ const fail = (res: ServerResponse, status: number, code: string, message: string
 
 export function handleSpeech(state: MockState, user: string | null, method: string, path: string, res: ServerResponse): boolean {
   if (path === "/v1/speech" && method === "GET") {
-    if (!state.tts) return fail(res, 404, "not_found", "tts éteinte");
+    if (!state.tts) return fail(res, 404, "tts_off", "lecture à voix haute indisponible"); // `_speech_capability` du noyau
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    // Conditions à réaccepter : le noyau refuse la lecture (200, `available: false`, `reason: terms_outdated`).
+    if (termsLangOf(accountMock(state).termsAccepted) === null) {
+      res.end(JSON.stringify({ available: false, reason: "terms_outdated", max_chars: SPEECH_MAX_CHARS, format: "audio/mpeg" }));
+      return true;
+    }
     res.end(JSON.stringify({ available: true, max_chars: SPEECH_MAX_CHARS, format: "audio/mpeg" }));
     return true;
   }

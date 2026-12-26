@@ -8,7 +8,7 @@ afterEach(async () => {
 });
 
 describe("masquage sur l'appareil (P9b) — faux noyau", () => {
-  it("règles publiées avec leurs vecteurs (ETag) ; compteurs gardés ; jamais de valeur", async () => {
+  it("règles publiées avec leurs vecteurs (ETag) ; compteurs non rendus dans le fil (comme le noyau) ; jamais de valeur", async () => {
     mock = await startMockServer({ speed: 0.01 });
     const c = new NokkerClient({ baseUrl: mock.url });
     await c.demoSessionMockExtension();
@@ -32,7 +32,8 @@ describe("masquage sur l'appareil (P9b) — faux noyau", () => {
     const v = await c.getThread(t!.id);
     const u = v.messages.find((m) => m.role === "user")!;
     expect(u.content).toBe("Rappelle le ⟦PHONE-1⟧");
-    expect(u.redaction).toEqual({ rules_version: rules.version, counts: { PHONE: 2, IBAN: 1 } });
+    // Le noyau ne garde ni ne rend les compteurs `redaction` dans les messages (`BubbleHub.messages`) : le mock non plus.
+    expect(u.redaction).toBeUndefined();
     // La réponse recopie les marqueurs reçus, et cite un marqueur de tiers que l'appareil n'a jamais émis.
     const a = v.messages.find((m) => m.role === "assistant")!;
     expect(a.content).toMatch(/Noted ⟦PHONE-1⟧, ⟦IBAN-1⟧\. A page also mentioned ⟦IBAN-9⟧/);

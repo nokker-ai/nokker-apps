@@ -8,6 +8,7 @@ import {
   NokkerApiError,
   NokkerClient,
   applyBubbleEvent,
+  capClosedTasks,
   summarizeState,
   type Approval,
   type ChatAttachment,
@@ -31,6 +32,7 @@ import {
   parseToolJson,
   subagentParent,
   isQuotaError,
+  skippedReasonText,
 } from "@nokker-apps/sdk";
 import { connect, login } from "../auth.js";
 import { cliLog } from "../log.js";
@@ -70,7 +72,7 @@ import { helpText, parseSlashCommand } from "../commands.js";
 import { initPromptFor } from "../init.js";
 import { exportThread } from "../export.js";
 import { completeAtRef, expandAtRefs } from "../atrefs.js";
-import { requestLanguage, t } from "../i18n/index.js";
+import { costLang, requestLanguage, t } from "../i18n/index.js";
 import { fileLastThreadStore } from "../lastthread.js";
 import { unifiedThreads, type ThreadRow } from "../threadlist.js";
 import { readLokkal } from "../lokkal.js";
@@ -82,6 +84,7 @@ import { GOAL_MAX_AUTO_TURNS, formatGoal, goalStatusLine, newGoal, nextGoalStep,
 import { formatQueue, queueLine, clip, type QueuedPrompt, type TurnKind } from "../promptqueue.js";
 import { applyDiagnostics, formatDiagnosticsResult, formatDiagnosticsState, stateFromResult, type DiagnosticsState } from "../diagnostics.js";
 import { ConfirmCard, type ConfirmRequest } from "./ConfirmCard.js";
+import { findScript, formatScripts, formatTaskBubble, oneLine } from "../atelier.js";
 import { choiceTitle, formatModels, headerModel, modelChoices, noModelSet, pickModel } from "../models.js";
 import { formatCostTotals, turnCostLine } from "../cost.js";
 import { Markdown } from "./Markdown.js";
@@ -186,7 +189,7 @@ export function App({
   const [approvalsList, setApprovalsList] = useState<Approval[]>([]);
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   // Une carte tranchée reste dans l'historique (sa ligne « ✓ Approuvé ») : sa bulle ne suit pas le bas de l'écran.
-  const liveBubbles = bubbles.filter((b) => !(b.kind === "approval" && b.status !== "working"));
+  const liveBubbles = capClosedTasks(bubbles.filter((b) => !(b.kind === "approval" && b.status !== "working")));
   const [spinnerFrame, setSpinnerFrame] = useState(0);
   const [threadLabel, setThreadLabelState] = useState("…");
   /** Titre du fil courant, lu hors rendu (`/btw`). */
@@ -684,6 +687,11 @@ export function App({
         if (subagentParent(event) !== session.threadId) return;
         onSubagentEvent(event);
         return;
+      case "attachment.skipped":
+        // Une ligne PAR raison (un tour mixte en émet deux) : too_small / unreadable = textes gelés (SDK) ; no_vision et le reste : texte d'ACP.
+        if (event.thread_id !== session.threadId) return;
+        pushSystem(skippedReasonText(event.reason, event.count, costLang()) ?? t("Image not read: the model has no vision."));
+        return;
       case "skill.untrusted":
         if (event.thread_id !== session.threadId) return;
         skillsRef.current = { enabled: true, project: "untrusted", root: event.root, sha256: event.sha256, count: event.count, notice: event.notice };
@@ -1146,6 +1154,18 @@ export function App({
         return;
       }
 
+      case "scripts": {
+        if (!session) return;
+        await runScripts(session, cmd.action, cmd.target);
+        return;
+      }
+
+      case "steer": {
+        if (!session) return;
+        await runSteer(session, cmd.text);
+        return;
+      }
+
       case "mode": {
         if (!session || !localOnly(session)) return;
         try {
@@ -1340,7 +1360,7 @@ export function App({
         const local = resolveBubbleLocal(cmd.id);
         try {
           const b = local ?? (await session.getBubble(cmd.id));
-          pushSystem(`◇ ${b.title} [${b.kind}/${b.status}] (${b.id}) — ${summarizeState(b)}`);
+          pushSystem(b.kind === "task" ? formatTaskBubble(b) : `◇ ${b.title} [${b.kind}/${b.status}] (${b.id}) — ${summarizeState(b)}`);
         } catch {
           pushSystem(t("Bubble not found: {0}", cmd.id));
         }
@@ -1792,6 +1812,66 @@ export function App({
     return list;
   }
 
+  /** `/scripts` (Atelier, jeton local) : liste, ou une action sur un script ; retrait et retour arrière demandent d'abord (y/n). */
+  async function runScripts(session: CliSession, action: "list" | "pause" | "resume" | "run" | "remove" | "rollback", target: string | null): Promise<void> {
+    const client = clientRef.current;
+    if (!client) return;
+    void session;
+    let list;
+    try {
+      list = await client.listAtelierScripts();
+    } catch (err) {
+      pushSystem(err instanceof NokkerApiError && err.status === 404 ? t("The Atelier is off on this machine.") : toolCallError("/scripts", err));
+      return;
+    }
+    if (action === "list") {
+      pushSystem(formatScripts(list));
+      return;
+    }
+    if (!target) {
+      pushSystem(t("Usage: {0}", "/scripts pause|resume|run|rollback|remove <id|name>"));
+      return;
+    }
+    const hit = findScript(list, target);
+    if (hit === "ambiguous") return void pushSystem(t("Several scripts match {0}: use the id (/scripts).", oneLine(target, 40)));
+    if (!hit) return void pushSystem(t("Script not found: {0} (/scripts for the list)", oneLine(target, 40)));
+    if (action === "remove" || action === "rollback") {
+      openConfirm({ kind: "script", id: hit.id, name: oneLine(hit.name, 60), action });
+      return;
+    }
+    await doScriptAction(hit.id, oneLine(hit.name, 60), action);
+  }
+
+  async function doScriptAction(id: string, name: string, action: "pause" | "resume" | "run" | "remove" | "rollback"): Promise<void> {
+    const client = clientRef.current;
+    if (!client) return;
+    try {
+      if (action === "run") await client.atelierScriptAction(id, "run");
+      else await client.atelierScriptAction(id, action);
+      pushSystem(t("✓ {0}: {1}.", name, action === "run" ? t("run requested") : action === "pause" ? t("paused") : action === "resume" ? t("resumed") : action === "remove" ? t("removed") : t("back to the previous version")));
+    } catch (err) {
+      pushSystem(err instanceof NokkerApiError && err.status === 409 ? t("Not possible in this state.") : toolCallError("/scripts", err));
+    }
+  }
+
+  /** `/steer <consigne>` : la consigne est prise au PROCHAIN pas de la tâche en cours, seulement si un tour tourne ; sinon un message normal. */
+  async function runSteer(session: CliSession, text: string): Promise<void> {
+    const client = clientRef.current;
+    if (!client) return;
+    if (!text.trim()) return void pushSystem(t("Usage: {0}", "/steer <instruction>"));
+    if (!sendingRef.current && !remoteTurnRef.current) return void pushSystem(t("No turn is running: send a normal message instead."));
+    try {
+      await client.sendTaskGuide(session.threadId, text);
+      pushSystem(t("Instruction sent: it is taken into account at the next step."));
+    } catch (err) {
+      const code = err instanceof NokkerApiError ? (err.body as { error?: { code?: string } } | undefined)?.error?.code : undefined;
+      if (code === "no_task") pushSystem(t("No turn is running: send a normal message instead."));
+      else if (code === "too_many_guides") pushSystem(t("Three instructions are already waiting: wait for the next step."));
+      else if (err instanceof NokkerApiError && err.status === 404) pushSystem(t("The desktop is switched off."));
+      else pushSystem(toolCallError("/steer", err));
+    }
+  }
+
   async function runMemory(session: CliSession, action: "list" | "view" | "forget", name: string | null): Promise<void> {
     if (action === "list") {
       // Le compte indexé se lit APRÈS la liste (l'appel d'outil recale l'index du noyau) : pas en parallèle.
@@ -1864,7 +1944,9 @@ export function App({
     if (!yes) {
       closeConfirm();
       pushSystem(
-        req.kind === "forget"
+        req.kind === "script"
+          ? t("Kept: {0}.", req.name)
+          : req.kind === "forget"
           ? t("Kept: {0}.", req.title)
           : req.kind === "model"
             ? t("Default model kept: {0}.", req.current ?? t("nothing"))
@@ -1882,6 +1964,9 @@ export function App({
         closeConfirm();
         setMachineModel(headerModel(setup));
         pushSystem(t("✓ Default model of this machine: {0}.", req.title));
+      } else if (req.kind === "script") {
+        closeConfirm();
+        await doScriptAction(req.id, req.name, req.action);
       } else if (req.kind === "forget") {
         const r = await session.callTool("memory", { action: "forget", name: req.name });
         closeConfirm();
@@ -1989,7 +2074,7 @@ export function App({
         <Box flexDirection="column" borderStyle="single" paddingX={1}>
           <Text bold>{t("Bubbles of this thread:")}</Text>
           {bubbles.length === 0 ? <Text dimColor>{t("(none)")}</Text> : null}
-          {bubbles.map((b) => (
+          {capClosedTasks(bubbles).map((b) => (
             <BubbleLine key={b.id} bubble={b} spinnerFrame={spinnerFrame} />
           ))}
           <Text dimColor>{t("/bubble <id|title> for details · /send <bubble> <session> [--copy]")}</Text>

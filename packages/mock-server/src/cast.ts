@@ -74,7 +74,7 @@ registerDirectAction("cast", (state, b, actionId) => {
 // -- Cadre de l'aperçu (p2/cast-frame b48cc48) -------------------------------------------------------------------------
 // POST /v1/cast/{cast_id}/frame-url (session) → {url, expires_at} (2 min) ; GET /v1/cast/{cast_id}/frame?exp=&sig= (sans
 // jeton : la signature fait foi) → la page COURANTE de l'aperçu, avec sa propre CSP. `MOCK_CAST_FRAME=0` : noyau d'avant
-// (404 sur frame-url, le web revient à srcdoc).
+// (404 sur frame-url : le web n'affiche plus d'aperçu, il ne revient PLUS à srcdoc).
 const FRAME_KEY = randomBytes(32);
 const FRAME_TTL_MS = 2 * 60_000;
 const frameSig = (castId: string, exp: number): string => createHmac("sha256", FRAME_KEY).update(`${castId}.${exp}`).digest("base64url");

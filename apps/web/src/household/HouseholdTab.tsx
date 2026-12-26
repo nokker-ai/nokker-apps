@@ -10,6 +10,7 @@ import {
   type Household,
   type HouseholdApproval,
   type HouseholdConsentText,
+  type HouseholdInvitation,
   type HouseholdMember,
   type HouseholdNote,
   type HouseholdProfile,
@@ -18,6 +19,7 @@ import {
   type ReceivedHouseholdInvitation,
 } from "@nokker-apps/sdk";
 import { fmtReset, planLabel } from "../account/usage.js";
+import { kernelDate } from "../dates.js";
 import {
   POLICY_CONNECTORS,
   PROFILE_LABEL,
@@ -51,10 +53,11 @@ type Sign = (
   };
 }>;
 
-const fmtDate = (lang: Lang, iso: string): string => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
+// `iso` peut être des secondes epoch flottantes (les notes de mémoire du foyer) : jamais `new Date(x)` direct.
+export const fmtDate = (lang: Lang, iso: string | number): string => {
+  const d = kernelDate(iso);
+  return !d
+    ? String(iso)
     : new Intl.DateTimeFormat(lang, {
         dateStyle: "medium",
         timeZone: "Europe/Zurich",
@@ -67,16 +70,22 @@ export function HouseholdTab({
   toast,
   signDecision,
   onReceived,
+  focusInvite,
+  onFocusDone,
 }: {
   client: NokkerClient;
   lang: Lang;
   toast: Toast;
   signDecision: Sign | null;
   onReceived?: (n: number) => void;
+  /** Invitation reçue visée par un lien `?household=<id>` : mise en avant si elle est à moi, message neutre sinon. */
+  focusInvite?: string | null;
+  onFocusDone?: () => void;
 }): React.ReactElement {
   const [hh, setHh] = useState<Household | null | undefined>(undefined);
   const [received, setReceived] = useState<ReceivedHouseholdInvitation[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false); // foyer ET invitations reçues lus : seul moment où un lien d'invitation se juge
   const fail = useCallback((e: unknown) => toast(householdError(lang, e), "error"), [lang, toast]);
 
   const load = useCallback(async () => {
@@ -85,6 +94,7 @@ export function HouseholdTab({
       setReceived([]);
       onReceived?.(0);
       setErr(null);
+      setLoaded(true);
     } catch (e) {
       if (!(e instanceof NokkerApiError && e.status === 404)) return setErr(householdError(lang, e));
       setHh(null);
@@ -95,12 +105,28 @@ export function HouseholdTab({
         setErr(null);
       } catch (e2) {
         setErr(householdError(lang, e2));
+      } finally {
+        setLoaded(true);
       }
     }
   }, [client, lang, onReceived]);
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Lien d'invitation : une fois la liste lue, on met l'invitation en avant ; absente (ou déjà dans un foyer), un message
+  // neutre, sans dire pourquoi. Une seule fois par lien.
+  const [focused, setFocused] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusInvite || !loaded) return;
+    if (hh === null && received.some((r) => r.id === focusInvite)) setFocused(focusInvite);
+    else toast(h(lang, "inviteGone"), "ok");
+    onFocusDone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusInvite, loaded, hh, received]);
+  useEffect(() => {
+    if (focused) document.querySelector(`[data-invite="${focused}"]`)?.scrollIntoView?.({ block: "center" });
+  }, [focused, received]);
 
   return (
     <section className="hh-tab" aria-labelledby="hh-title">
@@ -111,7 +137,7 @@ export function HouseholdTab({
         </p>
       ) : null}
       {hh === undefined && !err ? <p className="fine">{h(lang, "loading")}</p> : null}
-      {hh === null ? <NoHousehold client={client} lang={lang} toast={toast} fail={fail} received={received} onDone={load} /> : null}
+      {hh === null ? <NoHousehold client={client} lang={lang} toast={toast} fail={fail} received={received} onDone={load} focused={focused} /> : null}
       {hh ? <HouseholdView hh={hh} client={client} lang={lang} toast={toast} fail={fail} signDecision={signDecision} reload={load} /> : null}
     </section>
   );
@@ -124,6 +150,7 @@ function NoHousehold({
   fail,
   received,
   onDone,
+  focused,
 }: {
   client: NokkerClient;
   lang: Lang;
@@ -131,6 +158,7 @@ function NoHousehold({
   fail: (e: unknown) => void;
   received: ReceivedHouseholdInvitation[];
   onDone: () => Promise<void>;
+  focused?: string | null;
 }): React.ReactElement {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,7 +181,7 @@ function NoHousehold({
           <h3>{h(lang, "received")}</h3>
           <ul className="hh-list">
             {received.map((iv) => (
-              <li key={iv.id} className="hh-row">
+              <li key={iv.id} className={"hh-row" + (iv.id === focused ? " hh-focus" : "")} data-invite={iv.id} aria-current={iv.id === focused ? "true" : undefined}>
                 <span>
                   {h(lang, "receivedLine", {
                     name: iv.household.name,
@@ -560,8 +588,9 @@ function Invitations({
     if (minor && !attest) return setMsg(h(lang, "attestNeeded"));
     setBusy(true);
     try {
-      await client.inviteToHousehold(email.trim(), profile, minor && attest ? attestationOf(attest) : undefined, firstName);
+      const created = await client.inviteToHousehold(email.trim(), profile, minor && attest ? attestationOf(attest) : undefined, firstName);
       toast(h(lang, "invited", { email: email.trim() }), "ok");
+      if (created.mail?.state === "failed") toast(h(lang, "mailFailed"), "error"); // l'invitation existe, le mail non : le payeur peut le renvoyer
       setEmail("");
       setFirstName("");
       setProfile("adult");
@@ -578,6 +607,22 @@ function Invitations({
       setMsg(householdError(lang, e));
     } finally {
       setBusy(false);
+    }
+  };
+  const [resending, setResending] = useState<string | null>(null);
+  const resend = async (iv: HouseholdInvitation): Promise<void> => {
+    setResending(iv.id);
+    try {
+      const again = await client.resendHouseholdInvitation(iv.id, lang);
+      // Le renvoi a été tenté : on dit ce qui s'est passé (le mail peut échouer encore), pas toujours « renvoyé ».
+      if (again.mail?.state === "failed") toast(h(lang, "mailFailed"), "error");
+      else toast(h(lang, "resent", { email: iv.email }), "ok");
+      await reload();
+    } catch (e) {
+      fail(e);
+      await reload().catch(() => undefined); // le compteur d'envois a pu changer
+    } finally {
+      setResending(null);
     }
   };
   const revoke = async (id: string): Promise<void> => {
@@ -603,10 +648,25 @@ function Invitations({
                   <span className="fine">
                     · {PROFILE_LABEL[lang][iv.profile]} · {h(lang, "expires", { date: fmtDate(lang, iv.expires_at) })}
                   </span>
+                  {iv.mail ? (
+                    <>
+                      <br />
+                      <span className={"fine" + (iv.mail.state === "failed" ? " error" : "")} data-mail-state={iv.mail.state || "none"}>
+                        {iv.mail.state === "sent" && iv.mail.at ? h(lang, "mailSent", { date: fmtDate(lang, iv.mail.at) }) : iv.mail.state === "failed" ? h(lang, "mailFailed") : h(lang, "mailNone")}
+                      </span>
+                    </>
+                  ) : null}
                 </span>
-                <button type="button" className="btn btn-ghost" onClick={() => void revoke(iv.id)}>
-                  {h(lang, "revoke")}
-                </button>
+                <span className="team-row-actions">
+                  {iv.mail ? (
+                    <button type="button" className="btn btn-ghost" disabled={resending === iv.id} data-resend={iv.id} onClick={() => void resend(iv)}>
+                      {h(lang, "resend")}
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-ghost" onClick={() => void revoke(iv.id)}>
+                    {h(lang, "revoke")}
+                  </button>
+                </span>
               </li>
             ))}
           </ul>
@@ -892,7 +952,7 @@ function Notes({
   who: (account: string) => string | null;
 }): React.ReactElement {
   // L'auteur est un identifiant de compte : on montre l'adresse d'un membre connu, sinon la date seule.
-  const by = (account: string, at: string): string => {
+  const by = (account: string, at: string | number): string => {
     const w = who(account);
     return w ? h(lang, "noteBy", { who: w, date: fmtDate(lang, at) }) : h(lang, "noteOn", { date: fmtDate(lang, at) });
   };

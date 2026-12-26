@@ -11,6 +11,7 @@
  *  - "off"     : rien (mouvement ou transparence réduits côté système, ou appareil trop lent).
  * Garde de performance : `measureFps` relève la cadence réelle sur ~1,5 s ; sous `FPS_FLOOR` (50 i/s) le rendu descend d'un cran.
  */
+import { LITE_CLASS } from "../visual/liteState.js";
 export type GlassMode = "off" | "blur" | "refract";
 
 export const GLASS_STORAGE_KEY = "nokker.web.glass";
@@ -152,7 +153,8 @@ function debugBadge(): { set(text: string): void } | null {
 
 /** Pose le rendu sur <html> (`nk-glass` + `data-glass`), puis le mesure et le descend d'un cran si besoin. */
 export async function installGlass(root: HTMLElement = document.documentElement): Promise<GlassMode> {
-  let mode = currentGlassMode();
+  // Rendu sobre : pas de verre (ni flou ni filtre de réfraction) ; le mode « off » est le seul sans coût de calque.
+  let mode: GlassMode = root.classList.contains(LITE_CLASS) ? "off" : currentGlassMode();
   const start = mode;
   const apply = (m: GlassMode): void => {
     if (m === "refract") ensureRefractFilter();

@@ -48,7 +48,10 @@ const KEYS: Record<string, Key> = {
   front_unavailable: "errFrontUnavailable",
   internal: "errInternal",
   key_missing: "errKeyMissing",
+  account_reconnect: "errAccountReconnect",
   protocol_error: "errProtocol",
+  // Service tiers en échec (IMAP, agenda) sans code lisible : le noyau répond 424, jamais 502/504.
+  http_424: "errProtocol",
   unsupported: "errUnsupported",
   label_taken: "errLabelTaken",
   too_many: "errTooMany",

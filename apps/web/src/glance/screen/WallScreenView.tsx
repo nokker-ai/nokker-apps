@@ -17,10 +17,10 @@ export function WallScreenView({ screen, resolveUrl }: { screen: GlanceScreen; r
   const key = `${screen.id}-${screen.version}`;
   if (kept.current?.key !== key) kept.current = { key, src: screen.frame_url ? resolveUrl(screen.frame_url) : null };
   const src = kept.current.src;
-  // The core's signed frame (own CSP) when it gives one; `srcdoc` only for an older core (no `frame_url`).
+  // The core's signed frame (own CSP). No `srcdoc` fallback for an older core: it would inherit the page's CSP (frame-src, meta refresh).
   return src ? (
     <iframe key={key} className="wall-screen-frame" data-testid="wall-screen" title={title} sandbox="" src={src} referrerPolicy="no-referrer" />
   ) : (
-    <iframe key={key} className="wall-screen-frame" data-testid="wall-screen" title={title} sandbox="" srcDoc={screen.html} referrerPolicy="no-referrer" />
+    <p className="fine" data-wall-no-screen>{tr("This version of Nokker cannot show this screen safely.")}</p>
   );
 }

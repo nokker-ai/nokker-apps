@@ -9,6 +9,7 @@ import type { LocalSessionSummary, Thread } from "@nokker-apps/sdk";
 import { startMockServer, type MockServerHandle } from "@nokker-apps/mock-server";
 import { unifiedThreads } from "../src/threadlist.js";
 import { App } from "../src/ui/App.js";
+import { frameHas } from "./frame.js";
 
 const th = (id: string, title: string, updated: string, extra: Partial<Thread> = {}): Thread => ({
   id,
@@ -57,13 +58,6 @@ describe("/threads contre le faux noyau", () => {
   let mock: MockServerHandle;
   const keep = process.env.NOKKER_CONFIG_DIR_OVERRIDE;
   const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-  async function frameHas(r: ReturnType<typeof render>, text: string, ms = 10_000): Promise<void> {
-    const t0 = Date.now();
-    while (!(r.lastFrame() ?? "").includes(text)) {
-      if (Date.now() - t0 > ms) throw new Error(`absent : ${text}\n${r.lastFrame()}`);
-      await wait(25);
-    }
-  }
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "nokker-cli-threads-"));

@@ -1,0 +1,19 @@
+/* « Premiers pas » (firststeps/) : liste d'étapes en tête du fil épinglé */
+.fs { margin: 8px 12px 4px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; max-height: 55vh; overflow-y: auto; }
+.fs-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fs-head h2 { margin: 0; font-size: 1rem; }
+.fs-count { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.fs-bar { height: 4px; background: var(--line); border-radius: 2px; margin: 8px 0 10px; overflow: hidden; }
+.fs-bar span { display: block; height: 100%; background: var(--accent); }
+.fs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fs-step { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; }
+.fs-mark { width: 20px; height: 20px; margin-top: 1px; border: 1.5px solid var(--muted); border-radius: 50%; display: grid; place-items: center; }
+.fs-done .fs-mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+.fs-skipped, .fs-not_for_you { opacity: 0.6; }
+.fs-name { margin: 0; font-weight: 600; }
+.fs-word { margin-left: 6px; font-weight: 400; font-size: 0.78rem; color: var(--muted); }
+.fs-why, .fs-how, .fs-note { margin: 2px 0 0; color: var(--muted); font-size: 0.88rem; }
+.fs-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.fs-actions .btn { min-height: 44px; }
+.fs-error { margin: 4px 0 0; color: var(--danger, #b3261e); font-size: 0.88rem; }
+.fs-form { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }

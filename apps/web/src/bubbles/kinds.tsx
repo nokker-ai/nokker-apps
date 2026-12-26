@@ -7,21 +7,37 @@ import { liveTail, strongCardText } from "@nokker-apps/sdk";
 import { ApprovalTargetFull, ApprovalTargetLine } from "../approvals/TargetLine.js";
 import { gatewayContext, remoteApprovalUrl } from "../auth.js";
 import { onPresentScreen } from "../kiosk/scope.js";
-import React, { useEffect, useRef, useState } from "react";
-import { NokkerApiError, blockedByText, isPayApproval, type Approval, type Bubble, type BubbleBase } from "@nokker-apps/sdk";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import { fullReadHint, NokkerApiError, blockedByText, isAtelierInstall, isClosedTask, isPayApproval, type Approval, type Bubble, type BubbleBase, type Device } from "@nokker-apps/sdk";
+import { GuardedCard } from "../GuardedLink.js";
 import { PayBlock } from "../payments/PayBlock.js";
 import { AutoReviewBlock, isAutoDecided } from "../approvals/AutoReviewBlock.js";
 import { LocalPasskeyDecision } from "../approvals/LocalPasskeyDecision.js";
-import { useStore } from "../context.js";
+import { OriginNameContext, useStore } from "../context.js";
+import { DecideOnMachine } from "../approvals/DecideOnMachine.js";
 import { ScreenBody, screenStatusLabel } from "../screen/ScreenBody.js";
 import { Icon } from "../icons.js";
 import { shellLang, tr } from "../i18n/index.js";
+import { DecideArea } from "../approvals/DecideArea.js";
+import { useApproveGate } from "../approvals/useApproveGate.js";
+import { requestKey } from "../approvals/reach.js";
+import { ApprovalFullText } from "../approvals/FullText.js";
+import { fullText, needsFullRead, showReadHint } from "../approvals/fullText.js";
 import { approvalStatusLabel } from "../ops/model.js";
 import { PublishPanel } from "../publish/PublishPanel.js";
 import { PackAgents } from "../packs/PackAgents.js";
 import { showMeEnabled } from "../showme/model.js";
 import { PointerBody, pointerStatusLabel } from "../showme/PointerBody.js";
 import { BrowserBody, browserStatusLabel } from "../browser/BrowserBody.js";
+import { frameClientOf } from "../sessions/frameClient.js";
+import { decideAbility, approvalTelegramUrl, thisDevice, type DecideAbility } from "../approvals/canDecide.js";
+import { MACHINE_ID, RelayedApprovalCard } from "../approvals/RelayedCard.js";
+import { NoStrongDevice } from "../approvals/NoStrongDevice.js";
+import { readStrongDevice } from "../devices/strong.js";
+import { BrowserControl } from "./BrowserControl.js";
+import { FileOffer } from "./FileOffer.js";
+import { TaskBody, currentStep, stepLabel, taskStatusLabel } from "./TaskBody.js";
+import { InstallCard } from "../atelier/InstallCard.js";
 
 type B<K extends Bubble["kind"]> = BubbleBase<K>;
 
@@ -77,6 +93,14 @@ export function bubbleLabel(kind: string): string {
       return showMeEnabled() ? tr("Show me") : tr("Bubble");
     case "browser":
       return tr("Browser");
+    case "file":
+      return tr("File");
+    case "browser_control":
+      return tr("Take over");
+    case "episode":
+      return tr("Session memory");
+    case "task":
+      return tr("Task");
     default:
       return tr("Bubble");
   }
@@ -112,6 +136,8 @@ export function statusLabel(b: Bubble, now: number): string {
       // elle n'est pas « approuvée » (défaut vu sur rc.9.39 : en-tête « approuvée » sur une carte refusée).
       if (b.state.status === "executing" || b.state.status === "interrupted" || b.state.status === "executed" || b.state.status === "failed" || b.state.status === "rejected" || b.state.status === "expired") return approvalStatusLabel(b.state.status);
       return b.status === "working" ? tr("pending") : b.status === "done" ? tr("approved") : b.status === "failed" ? tr("rejected") : b.status;
+    case "browser_control":
+      return b.state.state === "waiting" ? tr("waiting for you") : b.state.state === "resumed" ? tr("taken over") : tr("closed");
     case "handoff":
       return handoffLabel(b.state.state);
     case "plan_split":
@@ -125,6 +151,13 @@ export function statusLabel(b: Bubble, now: number): string {
       return showMeEnabled() ? pointerStatusLabel(b) : b.status;
     case "browser":
       return browserStatusLabel(b.state.state);
+    case "episode":
+      return tr("{0} turns", b.state.turns ?? 0);
+    case "task": {
+      // Fermée (conservée) : état final · dernière étape.
+      const last = isClosedTask(b) ? currentStep(b.state) : undefined;
+      return last ? `${taskStatusLabel(b.state.status)} · ${stepLabel(last)}` : taskStatusLabel(b.state.status);
+    }
     default:
       return (b as { status: string }).status;
   }
@@ -224,7 +257,7 @@ function Search({ b }: { b: B<"search"> }) {
         {(s.results ?? []).map((r) => {
           const p = r.preview;
           return (
-            <a key={r.url} className="source" href={r.url} target="_blank" rel="noopener noreferrer" title={p?.excerpt ?? r.snippet}>
+            <GuardedCard key={r.url} className="source" href={r.url} title={p?.excerpt ?? r.snippet}>
               {p?.image ? (
                 <img src={store.client.resolveUrl(p.image) ?? undefined} alt="" loading="lazy" className="source-img" />
               ) : s.previews_done || p ? (
@@ -240,7 +273,7 @@ function Search({ b }: { b: B<"search"> }) {
               </span>
               <span className="source-title">{p?.title ?? r.title}</span>
               <span className="sr-only">{r.snippet}</span>
-            </a>
+            </GuardedCard>
           );
         })}
       </div>
@@ -308,7 +341,7 @@ function Media({ b }: { b: B<"media"> }) {
   if (isPage) {
     return (
       <div className="bubble-body">
-        <a className="link-card" href={s.url} target="_blank" rel="noopener noreferrer" aria-label={tr("Open {0}", p?.title ?? b.title)}>
+        <GuardedCard className="link-card" href={s.url} label={tr("Open {0}", p?.title ?? b.title)}>
           {image ? (
             <img src={image} alt="" className="link-card-img" />
           ) : b.status === "working" ? (
@@ -326,18 +359,18 @@ function Media({ b }: { b: B<"media"> }) {
             <span className="link-card-title">{p?.title ?? b.title}</span>
             {p?.description ? <span className="link-card-desc">{p.description}</span> : null}
           </span>
-        </a>
+        </GuardedCard>
       </div>
     );
   }
   return (
     <div className="bubble-body">
-      <a className="media" href={s.url} target="_blank" rel="noopener noreferrer" aria-label={tr("Open {0}", b.title)}>
+      <GuardedCard className="media" href={s.url} label={tr("Open {0}", b.title)}>
         {image ? <img src={image} alt="" className="media-img" /> : <div className="skel media-img" />}
         <span className="media-play" aria-hidden="true">
           <Icon name="play" size={22} />
         </span>
-      </a>
+      </GuardedCard>
       <span className="fine">
         {p?.site_name ?? ""} · {s.mime}
       </span>
@@ -530,6 +563,13 @@ function AgentDraft({ b, readOnly }: { b: B<"agent_draft">; readOnly: boolean })
 }
 
 function ApprovalBody({ b }: { b: B<"approval"> }) {
+  const store = useStore();
+  const m = b.state.machine_id;
+  const machineName = useContext(OriginNameContext);
+  // Fil d'une machine, carte sans machine_id : carte standard non déposée chez nokker.ai, décidable sur la machine seulement.
+  if (!m && store.currentOrigin !== "cloud") return <DecideOnMachine name={machineName} />;
+  // Carte posée par une machine liée : route des machines, jamais /v1/approvals (404).
+  if (m && MACHINE_ID.test(m)) return <RelayedApprovalCard machineId={m} approvalId={b.state.approval_id} rev={b.version} />;
   return <ApprovalCard approvalId={b.state.approval_id} rev={b.version} uid={b.id} />;
 }
 
@@ -539,11 +579,18 @@ export const ARM_MS = 600;
 export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev?: number; uid: string }) {
   const store = useStore();
   const [a, setA] = useState<Approval | null>(null);
+  // « Approuver » ne s'active qu'une fois la carte en vue (plateau court du téléphone) ; « Refuser » jamais verrouillé (approvals/reach.ts).
+  const gate = useApproveGate(requestKey(a));
+  // Le texte entier (`full_text`) doit avoir été LU jusqu'en bas (« Détails » ouvert) avant tout bouton qui approuve ; propre à cette demande (clé) : une autre carte ou un autre texte le remet à zéro. « Refuser » jamais verrouillé.
+  const [fullSeenKey, setFullSeenKey] = useState<string | null>(null);
+  const fullKey = requestKey(a);
+  const fullLocked = a ? needsFullRead(a) && fullSeenKey !== fullKey : false;
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Armement (600 ms) : un bouton qui APPROUVE ne prend aucun clic juste après l'apparition de la carte — un clic ou
   // un toucher déjà en route (bulle qui s'ouvre, liste qui saute) ne vaut jamais accord.
   const [armed, setArmed] = useState(false);
+  const [thisDev, setThisDev] = useState<Device | null>(null);
   const [totp, setTotp] = useState("");
   const [totpOpen, setTotpOpen] = useState(false);
   const [reload, setReload] = useState(0);
@@ -565,6 +612,15 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
       live = false;
     };
   }, [approvalId, rev, reload, store]);
+  const waiting = a?.status === "pending";
+  useEffect(() => {
+    if (!waiting) return;
+    let live = true;
+    void thisDevice(store.client).then((d) => live && setThisDev(d));
+    return () => {
+      live = false;
+    };
+  }, [waiting, store.client]);
   useEffect(() => {
     if (!a) return;
     setArmed(false);
@@ -606,6 +662,19 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
       setBusy(false);
     }
   };
+  // « Refuser » sans appareil de confiance : refus par la session (jamais une approbation), le noyau le permet sans preuve.
+  const refuse = async (): Promise<void> => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await store.client.dismissApproval(a.id);
+      setReload((n) => n + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   // Par la passerelle, cette origine n'a pas de clé d'appareil : l'approbation forte se signe là où elle existe
   // (app.nokker.ai ou le téléphone, LOKKAL.md §7.3).
   const viaGateway = store.authMode === "gateway";
@@ -614,10 +683,13 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
   const canSign = store.authMode !== "demo" && store.authMode !== null && !viaGateway && !local;
   // Carte « à payer » (PAYMENTS §5) : le détail de l'achat remplace outil/effet ; seule une passkey l'approuve.
   const pays = isPayApproval(a);
+  // Savoir d'avance si CE navigateur peut décider : sinon on propose les chemins réels (Telegram, passkey) au lieu d'un bouton en 403.
+  const ability = decideAbility({ strong: a.strength === "strong" || pays, authMode: store.authMode, passkeyApproved: !!readStrongDevice()?.approved, device: thisDev });
+  const blocked = pending && canSign && ability !== "yes";
   // Ce qui demande l'accord (BROWSER-LIVE §1) : le nom donné par le foyer, sinon le libellé de la règle, sinon son id.
   const blockedBy = blockedByText(a);
   return (
-    <div className="bubble-body">
+    <div className="bubble-body" ref={gate.ref}>
       {/* A « to pay » card: its reason is written for the model (third person); the purchase below says it to the person. */}
       {pays ? null : <p className="notify-text">{a.reason}</p>}
       {blockedBy ? (
@@ -627,7 +699,16 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
           {a.rule_source?.kind === "household" && a.rule_source.name?.trim() ? around(tr("Household rule: {0}", SLOT), <strong>{blockedBy}</strong>) : <strong>{blockedBy}</strong>}
         </p>
       ) : null}
-      {pays ? null : <ApprovalTargetLine approval={a} />}
+      {pays || isAtelierInstall(a) ? null : <ApprovalTargetLine approval={a} />}
+      {a.runs_file?.length ? (
+        // Une commande qui LANCE un fichier : le libellé du noyau (gelé par HPC, déjà dans la langue, chemin échappé et tronqué par le noyau) sur la FACE, tel quel, en texte brut.
+        <div className="approval-runs-file" data-runs-file role="note">
+          {a.runs_file.map((r) => (
+            <p key={r.path} className="fine">{r.label}</p>
+          ))}
+        </div>
+      ) : null}
+      {isAtelierInstall(a) ? <InstallCard a={a} /> : null}
       {pays ? (
         <PayBlock client={store.client} approvalId={a.id} rev={reload + (rev ?? 0)} ownCard={local && a.local_passkey === true} />
       ) : (
@@ -639,7 +720,14 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
             <dd className="mono">{a.tool_name}</dd>
             <dt>{tr("Effect")}</dt>
             <dd>{tr("{0} · level {1}", a.effect ?? "", a.strength)}</dd>
-            <ApprovalTargetFull approval={a} />
+            {fullText(a) ? (
+              <>
+                <dt>{tr("Target")}</dt>
+                <dd><ApprovalFullText text={fullText(a)!} chars={a.full_text_chars} onSeen={() => setFullSeenKey(fullKey)} /></dd>
+              </>
+            ) : (
+              <ApprovalTargetFull approval={a} />
+            )}
           </dl>
         </details>
       )}
@@ -649,13 +737,15 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
         // Écran de présentation : une carte qui attend se DIT, elle ne se tranche jamais ici (portée `present`).
         <p className="fine" data-present-wait>{tr("Waiting for your approval: decide it on your phone or on the machine.")}</p>
       ) : pending ? (
-        <>
-          {canSign ? (
+        <DecideArea gate={gate}>
+          {a && showReadHint(a, fullSeenKey === fullKey) ? <p className="fine" role="status" data-full-read-hint>{fullReadHint(shellLang() as "fr" | "en")}</p> : null}
+          {blocked ? <NoStrongDevice ability={ability as Exclude<DecideAbility, "yes">} onRefuse={() => void refuse()} busy={busy} telegramUrl={approvalTelegramUrl(a, import.meta.env.VITE_NOKKER_TELEGRAM_MINIAPP_URL)} /> : null}
+          {canSign && !blocked ? (
             <div className="bubble-actions">
-              <button type="button" className="btn btn-brass" disabled={busy || !armed} onClick={() => void go("approve", false)} data-armed={armed ? "1" : "0"}>
+              <button type="button" className="btn btn-brass" disabled={busy || !armed || gate.locked || fullLocked} onClick={() => void go("approve", false)} data-armed={armed ? "1" : "0"}>
                 <Icon name="shield" /> {pays ? tr("Approve with my passkey") : tr("Approve (device)")}
               </button>
-              <button type="button" className="btn" disabled={busy} onClick={() => void go("reject", false)}>
+              <button type="button" className="btn" disabled={busy} onClick={() => void go("reject", false)} data-refuse>
                 {tr("Reject")}
               </button>
             </div>
@@ -665,13 +755,13 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
             <LocalPasskeyDecision a={a} client={store.client} reject={() => guardLocal("reject", "once")} onDecided={() => setReload((n) => n + 1)} />
           ) : local && a.strength !== "strong" ? (
             <div className="bubble-actions">
-              <button type="button" className="btn btn-brass" disabled={busy || !armed} onClick={() => void guardLocal("approve", "once")}>
+              <button type="button" className="btn btn-brass" disabled={busy || !armed || gate.locked || fullLocked} onClick={() => void guardLocal("approve", "once")}>
                 {tr("Approve once")}
               </button>
-              <button type="button" className="btn" disabled={busy || !armed} onClick={() => void guardLocal("approve", "session")}>
+              <button type="button" className="btn" disabled={busy || !armed || gate.locked || fullLocked} onClick={() => void guardLocal("approve", "session")}>
                 {tr("For the session")}
               </button>
-              <button type="button" className="btn" disabled={busy} onClick={() => void guardLocal("reject", "once")}>
+              <button type="button" className="btn" disabled={busy} onClick={() => void guardLocal("reject", "once")} data-refuse>
                 {tr("Reject")}
               </button>
             </div>
@@ -701,15 +791,15 @@ export function ApprovalCard({ approvalId, rev, uid }: { approvalId: string; rev
             >
               <label htmlFor={`totp-${uid}`}>{tr("TOTP code")}</label>
               <input id={`totp-${uid}`} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, ""))} autoComplete="one-time-code" />
-              <button type="submit" className="btn btn-brass" disabled={busy || !armed || totp.length !== 6}>
+              <button type="submit" className="btn btn-brass" disabled={busy || !armed || gate.locked || fullLocked || totp.length !== 6}>
                 {tr("Approve")}
               </button>
-              <button type="button" className="btn" disabled={busy || totp.length !== 6} onClick={() => void go("reject", true)}>
+              <button type="button" className="btn" disabled={busy || totp.length !== 6} onClick={() => void go("reject", true)} data-refuse>
                 {tr("Reject")}
               </button>
             </form>
           ) : null}
-        </>
+        </DecideArea>
       ) : (
         // A « to pay » card: the purchase block already says its state (one badge, not two).
         pays ? null : (
@@ -892,15 +982,16 @@ export function castStatusLabel(status: B<"cast">["state"]["status"]): string {
 
 /** The preview frame (core p2/cast-frame): a SIGNED URL served by the core with its own CSP (sandbox allow-scripts,
  * default-src 'none'), so the page's CSP never has to allow inline code; a new URL per version of the bubble (2 min
- * validity). Fallback to srcdoc only for an older core (404 / 401 / 403 on frame-url): the Lokkal web has no CSP. 413:
+ * validity). Older core (404 / 401 / 403 on frame-url): NO preview (a srcdoc fallback would let the model's HTML load things without a click). 413:
  * too large to preview. */
-function CastFrame({ castId, version, html, title }: { castId: string; version: number; html: string; title: string }) {
+function CastFrame({ castId, version, title }: { castId: string; version: number; title: string }) {
   const store = useStore();
+  const fc = frameClientOf(store); // le client du fil (passerelle d'une machine), pas celui du cloud
   const [src, setSrc] = useState<{ v: number; url: string | null; fallback: boolean; tooLarge: boolean } | null>(null);
   useEffect(() => {
     let live = true;
-    store.client.castFrameUrl(castId).then(
-      (r) => live && setSrc({ v: version, url: store.client.resolveUrl(r.url), fallback: false, tooLarge: false }),
+    fc.castFrameUrl(castId).then(
+      (r) => live && setSrc({ v: version, url: fc.resolveUrl(r.url), fallback: false, tooLarge: false }),
       (e) => {
         if (!live) return;
         const status = e instanceof NokkerApiError ? e.status : 0;
@@ -910,11 +1001,12 @@ function CastFrame({ castId, version, html, title }: { castId: string; version: 
     return () => {
       live = false;
     };
-  }, [store.client, castId, version]);
+  }, [fc, castId, version]);
   if (!src || src.v !== version) return null;
   if (src.tooLarge) return <p className="fine">{tr("The page is too large to preview here: look at the screen.")}</p>;
   if (src.url) return <iframe key={src.url} className="cast-frame" title={title} sandbox="allow-scripts" src={src.url} referrerPolicy="no-referrer" />;
-  return src.fallback ? <iframe className="cast-frame" title={title} sandbox="allow-scripts" srcDoc={html} referrerPolicy="no-referrer" /> : null;
+  // Sans cadre signé du noyau : pas d'aperçu.
+  return src.fallback ? <p className="fine" data-cast-no-preview>{tr("This version of Nokker cannot preview the page safely: look at the screen.")}</p> : null;
 }
 
 /** The page shown on the screen, in a sandbox WITHOUT allow-same-origin (opaque origin: no cookie, no storage, no DOM of
@@ -942,7 +1034,7 @@ function CastBody({ b, readOnly }: { b: B<"cast">; readOnly: boolean }) {
       {st.view?.title ? <p className="cast-title">{st.view.title}</p> : null}
       {ask ? <p className="fine cast-ask">{ask}</p> : null}
       {st.html ? (
-        <CastFrame castId={st.cast_id} version={st.version} html={st.html} title={tr("What the screen shows: {0}", st.view?.title ?? where)} />
+        <CastFrame castId={st.cast_id} version={st.version} title={tr("What the screen shows: {0}", st.view?.title ?? where)} />
       ) : st.html_too_large ? (
         <p className="fine">{tr("The page is too large to preview here: look at the screen.")}</p>
       ) : null}
@@ -981,6 +1073,10 @@ export function BubbleBody({ b, readOnly }: { b: Bubble; readOnly: boolean }): R
       return <Artifact b={b} />;
     case "notify":
       return <Notify b={b} />;
+    case "file":
+      return <FileOffer b={b} />;
+    case "browser_control":
+      return <BrowserControl b={b} />;
     case "agent_draft":
       return <AgentDraft b={b} readOnly={readOnly} />;
     case "approval":
@@ -998,6 +1094,10 @@ export function BubbleBody({ b, readOnly }: { b: Bubble; readOnly: boolean }): R
       return showMeEnabled() ? <PointerBody b={b} readOnly={readOnly} /> : <UnknownBody />;
     case "browser":
       return <BrowserBody state={b.state} readOnly={readOnly} />;
+    case "episode":
+      return <EpisodeBody b={b} readOnly={readOnly} />;
+    case "task":
+      return <TaskBody b={b} readOnly={readOnly} />;
     case "brief":
       return (
         <div className="bubble-body brief">
@@ -1007,6 +1107,19 @@ export function BubbleBody({ b, readOnly }: { b: Bubble; readOnly: boolean }): R
     default:
       return <UnknownBody />;
   }
+}
+
+function EpisodeBody({ b, readOnly }: { b: B<"episode">; readOnly: boolean }) {
+  const s = b.state;
+  return (
+    <div className="bubble-body" data-episode>
+      {s.summary ? <Markdown text={s.summary} /> : null}
+      {s.keywords?.length ? (
+        <p className="tools">{s.keywords.map((k) => <span key={k} className="chip">{k}</span>)}</p>
+      ) : null}
+      <Actions b={b} readOnly={readOnly} />
+    </div>
+  );
 }
 
 function UnknownBody(): React.ReactElement {

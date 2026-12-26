@@ -33,6 +33,7 @@ import {
   type NokkerClient,
   type TodoResult,
   type TurnCostEvent,
+  skippedReasonText,
 } from "@nokker-apps/sdk";
 import { choiceLabel, strongText } from "../approval-model.js";
 import { costLang, t } from "../i18n/index.js";
@@ -77,11 +78,12 @@ function commands(): Array<{ name: string; description: string }> {
 }
 
 /** Textes que la session du SDK produit elle-même (notices), dans la langue du client. */
-function editorTexts(): EditorTexts {
+export function editorTexts(): EditorTexts {
   return {
     subagentStarted: (goal) => t("Sub-agent started: {0}", goal),
     subagentFinished: (status, commits) => (commits ? t("Sub-agent finished ({0}): {1} commit(s)", status, commits) : t("Sub-agent finished ({0})", status)),
     imageSkipped: t("Image not read: the model has no vision."),
+    imageSkippedFor: (reason, count) => skippedReasonText(reason, count, costLang()) ?? t("Image not read: the model has no vision."),
     approvedExecuted: t("Approved: run by the kernel."),
     executionFailed: t("Run failed."),
     cardExpired: t("Card expired: not run."),

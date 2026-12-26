@@ -21,7 +21,7 @@ const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
 const EMAIL = "alice@example.com";
 const CODE = "123456";
 const ALLOWED_4XX = [
-  [404, /\/v1\/(guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites|connectors\/oauth[^?]*)(\?|$)/],
+  [404, /\/v1\/(first-steps|guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|local\/atelier\/scripts|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites|connectors\/oauth[^?]*)(\?|$)/],
   [401, /\/v1\/local\//],
   // Prénom refusé (R2D2) : 400 bad_first_name attendu.
   [400, /\/v1\/account$/],

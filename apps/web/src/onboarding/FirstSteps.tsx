@@ -6,6 +6,7 @@
  */
 import React, { useEffect, useState } from "react";
 import type { NokkerClient } from "@nokker-apps/sdk";
+import { listConnectorsCached } from "../connectors/listing.js";
 import { t, type Key, type Lang } from "./i18n.js";
 
 const IDEAS: Key[] = ["firstIdeaDraft", "firstIdeaSearch", "firstIdeaWhat"];
@@ -23,17 +24,20 @@ export function FirstSteps({
   onConnect?: () => void;
 }): React.ReactElement {
   const [mailLinked, setMailLinked] = useState<boolean | null>(null);
+  // Le parent passe une flèche neuve à chaque rendu : la dépendance est « y a-t-il un raccourci ? », pas la fonction,
+  // sinon chaque rendu de l'app relance un GET /v1/connectors.
+  const canConnect = Boolean(onConnect);
   useEffect(() => {
-    if (!onConnect) return;
+    if (!canConnect) return;
     let live = true;
-    client.listConnectors().then(
+    listConnectorsCached(client).then(
       (l) => live && setMailLinked(l.connectors.some((c) => c.kind === "mail" && c.state !== "absent")),
       () => live && setMailLinked(true), // en cas de doute, on n'insiste pas
     );
     return () => {
       live = false;
     };
-  }, [client, onConnect]);
+  }, [client, canConnect]);
   return (
     <div className="first-steps" aria-labelledby="first-steps-title">
       <h2 id="first-steps-title" className="first-steps-title">{t(lang, "firstTitle")}</h2>

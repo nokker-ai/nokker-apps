@@ -36,7 +36,8 @@ export interface UnifiedRow {
 }
 
 /** Copie en miroir d'un fil Lokkal chez nokker.ai (§6.3) : `lokkal-<machine>-<fil>`. */
-const MIRROR = /^lokkal-(mc_[A-Za-z0-9_-]+?)-(.+)$/;
+// Le noyau préfixe les ids du compte : `tn_<locataire>:lokkal-<machine>-<fil>` (notifications, bulles) ; le préfixe est ignoré.
+const MIRROR = /^(?:tn_[A-Za-z0-9]+:)?lokkal-(mc_[A-Za-z0-9_-]+?)-(.+)$/;
 export function mirrorOf(cloudThreadId: string): { machine: string; thread: string } | null {
   const m = MIRROR.exec(cloudThreadId);
   return m ? { machine: m[1]!, thread: m[2]! } : null;
@@ -90,7 +91,9 @@ export function unifiedRows(cloud: Thread[], machines: DeckMachine[], live: Reco
       /* machine ignorée */
     }
   }
-  return rows.sort(byNewest((r) => r.updated_at));
+  // Un fil épinglé (« Premiers pas ») reste en tête, quelle que soit son horodatage.
+  const newest = byNewest<UnifiedRow>((r) => r.updated_at);
+  return rows.sort((a, b) => Number(!!b.thread?.pinned) - Number(!!a.thread?.pinned) || newest(a, b));
 }
 
 /** Filtre d'origine en tête du tiroir : `all`, `cloud` ou une machine. */

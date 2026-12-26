@@ -25,7 +25,7 @@ const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
 const EMAIL = "alice@example.com";
 const CODE = "123456"; // MOCK_EMAIL_CODE
 const ALLOWED_4XX = [
-  [404, /\/v1\/(speech|account\/models|capabilities|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|payments\/budgets|payments\/mandates|local\/folder\/runs)(\?|$)/],
+  [404, /\/v1\/(speech|account\/models|capabilities|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|payments\/budgets|payments\/mandates|local\/folder\/runs|local\/atelier\/scripts)(\?|$)/],
   [401, /\/v1\/local\//],
   [429, /\/v1\/guide\/ask$/], // le parcours provoque le quota (mot « quota » du mock)
 ];

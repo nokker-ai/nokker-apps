@@ -18,9 +18,9 @@ describe("prénom du membre (noyau p2/member-first-name ebb9ae3)", () => {
     await c.demoSessionMockExtension();
     const a = await c.getAccount();
     expect(a.first_name).toBe("");
-    expect(a.name).toBe(a.email.split("@")[0]);
+    expect(a.name).toBeUndefined(); // `account_view` du noyau ne rend pas `name` : seul `PATCH {first_name}` le rend
     expect(await c.setFirstName("  Anne-Marie  O'Neil ")).toEqual({ first_name: "Anne-Marie O'Neil", name: "Anne-Marie O'Neil" });
-    expect((await c.getAccount()).name).toBe("Anne-Marie O'Neil");
+    expect((await c.getAccount()).first_name).toBe("Anne-Marie O'Neil");
     for (const bad of ["R2D2", "<b>x</b>", "x".repeat(41)]) expect(err(await c.setFirstName(bad).catch((e) => e))).toBe("bad_first_name");
     expect((await c.setFirstName("")).name).toBe(a.email.split("@")[0]);
   });

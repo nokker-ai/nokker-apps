@@ -7,6 +7,7 @@
 import {
   EDITOR_TEXTS_FR,
   STRONG_PHONE_TEXT,
+  skippedReasonText,
   strongCardText,
   type Approval,
   type CostLang,
@@ -75,12 +76,13 @@ export function strongText(t: Translate, a: Pick<Approval, "forwarded">): string
 }
 
 /** Textes produits par la session du SDK (notices, aperçu d'un appel fermé par sa carte). */
-export function editorTexts(t: Translate): EditorTexts {
+export function editorTexts(t: Translate, lang: CostLang = "en"): EditorTexts {
   return {
     ...EDITOR_TEXTS_FR,
     subagentStarted: (goal) => t("Sub-agent started: {0}", goal),
     subagentFinished: (status, commits) => (commits ? t("Sub-agent finished ({0}): {1} commit(s)", status, commits) : t("Sub-agent finished ({0})", status)),
     imageSkipped: t("Image not read: the model has no vision."),
+    imageSkippedFor: (reason, count) => skippedReasonText(reason, count, lang) ?? t("Image not read: the model has no vision."),
     approvedExecuted: t("Approved: run by the kernel."),
     executionFailed: t("Run failed."),
     cardExpired: t("Card expired: not run."),

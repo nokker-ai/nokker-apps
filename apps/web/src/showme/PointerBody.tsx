@@ -4,6 +4,7 @@
  * of the browser). Interface target: the overlay draws the arrow over the app itself; « Show me where » replays it.
  * Caption, label and name are untrusted text: rendered as text, never HTML.
  */
+import { guideMayScroll } from "../bubbles/rank.js";
 import React, { useEffect, useRef, useState } from "react";
 import type { BubbleBase, NokkerClient, PointerTarget } from "@nokker-apps/sdk";
 import { useStore } from "../context.js";
@@ -56,7 +57,9 @@ export function PointerBody({ b, readOnly }: { b: BubbleBase<"pointer">; readOnl
   // Phone: the bubble strip is short and may hold other bubbles; at each step, bring the answers into view in it.
   useEffect(() => {
     const el = root.current;
-    if (el?.closest(".bubble-inline")) el.querySelector(".bubble-actions, .showme-wait")?.scrollIntoView({ block: "nearest" });
+    const strip = el?.closest(".bubble-inline");
+    // Pas de défilement automatique tant qu'une carte d'accord est en attente dans le plateau (bubbles/rank.ts guideMayScroll).
+    if (el && strip && guideMayScroll(strip.className)) el.querySelector(".bubble-actions, .showme-wait")?.scrollIntoView({ block: "nearest" });
   }, [b.version]);
   const actions = !readOnly ? (
     <div className="bubble-actions">

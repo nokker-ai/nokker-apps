@@ -14,6 +14,7 @@
  * Aucune dépendance à Node : le lecteur de fichiers est fourni par l'appelant.
  */
 import { NokkerApiError, applyChatChunk, type NokkerClient } from "./client.js";
+import { skippedReasonText } from "./attachment-skipped.js";
 import type { EventSubscription } from "./events.js";
 import { choiceToDecision, editorCannotDecide, localChoices, type LocalChoice } from "./approval-choices.js";
 import { fileEditsOf, hostPathOf, reconstructBefore, type FileEdit } from "./edits.js";
@@ -185,6 +186,8 @@ export interface EditorTexts {
   subagentStarted(goal: string): string;
   subagentFinished(status: string, commits: number | null): string;
   imageSkipped: string;
+  /** Ligne d'un `attachment.skipped` selon sa raison (textes gelés `too_small`, `unreadable`) ; absente : `imageSkipped`. */
+  imageSkippedFor?(reason: string, count: number): string;
   approvedExecuted: string;
   executionFailed: string;
   cardExpired: string;
@@ -195,6 +198,7 @@ export const EDITOR_TEXTS_FR: EditorTexts = {
   subagentStarted: (goal) => `Sous-agent lancé : ${goal}`,
   subagentFinished: (status, commits) => `Sous-agent terminé (${status})${commits ? ` : ${commits} commit(s)` : ""}`,
   imageSkipped: "Image non lue : le modèle n'a pas la vision.",
+  imageSkippedFor: (reason, count) => skippedReasonText(reason, count, "fr") ?? "Image non lue : le modèle n'a pas la vision.",
   approvedExecuted: "Approuvée : exécutée par le noyau.",
   executionFailed: "Échec de l'exécution.",
   cardExpired: "Carte expirée : non exécutée.",
@@ -684,7 +688,7 @@ export class EditorSession {
         this.sink.onNotice?.(this.texts.subagentFinished(e.status, e.commits ?? null));
         return;
       case "attachment.skipped":
-        if (e.thread_id === this.threadId) this.sink.onNotice?.(this.texts.imageSkipped);
+        if (e.thread_id === this.threadId) this.sink.onNotice?.(this.texts.imageSkippedFor ? this.texts.imageSkippedFor(e.reason, e.count) : this.texts.imageSkipped);
         return;
       case "turn.started":
         if (e.thread_id !== this.threadId) return;

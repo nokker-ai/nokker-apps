@@ -4,6 +4,7 @@
  * six images WebP (~140 Ko) servies sous `avatarUrl` (dossier qui finit par « / »). Mêmes props que `<TalkingAvatar>`.
  */
 import React, { useEffect, useRef, useState } from "react";
+import { isLite } from "../visual/liteState.js";
 import type { TimedSpeech } from "@nokker-apps/sdk";
 import { base64ToArrayBuffer, type AvatarErrorCode, type AvatarFraming } from "./engine.js";
 import { mouthAt, rms, type RigMouth } from "./rigMouth.js";
@@ -38,7 +39,7 @@ export function NinaRig(props: NinaRigProps): React.ReactElement | null {
 
   // Clignements : ~130 ms toutes les 2,8 à 6 s ; aucun si l'utilisateur réduit les animations.
   useEffect(() => {
-    if (typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || isLite()) return;
     let alive = true;
     let t = 0;
     const next = (): void => {

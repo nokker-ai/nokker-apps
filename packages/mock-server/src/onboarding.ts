@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import type { ConnectorCard, ConnectorKind } from "@nokker-apps/sdk";
 import { MOCK_USER, randomId, type MockDeviceRecord, type MockState } from "./state.js";
 import { localMock } from "./local-setup.js";
+import { MAIL_HELP } from "./connectors-multi.js";
 
 type Send = (status: number, payload: unknown) => void;
 
@@ -163,9 +164,11 @@ function publicSettings(kind: ConnectorKind, s: Record<string, unknown>): Record
 
 export function cardOf(state: MockState, kind: ConnectorKind): ConnectorCard {
   const c = state.connectors.get(kind);
-  if (!c) return { kind, state: "absent" };
+  // `card()` de nokker/connectors/service.py : `locality` toujours (« cloud » chez nokker.ai).
+  if (!c) return { kind, state: "absent", locality: "cloud" };
   return {
     kind,
+    locality: "cloud",
     state: c.lastOkAt ? "ok" : "unverified",
     settings: publicSettings(kind, c.settings),
     connected_at: c.connectedAt,
@@ -179,7 +182,8 @@ function refuse(kind: ConnectorKind, settings: Record<string, unknown>, secret: 
   if (/^(localhost|127\.|10\.|192\.168\.)/.test(host)) return [400, "host_blocked", "adresse interne refusée"];
   if (settings.imap_port !== undefined && ![993, 143].includes(Number(settings.imap_port))) return [400, "port_not_allowed", "port IMAP non autorisé"];
   if (settings.smtp_port !== undefined && ![465, 587].includes(Number(settings.smtp_port))) return [400, "port_not_allowed", "port SMTP non autorisé"];
-  if (host === "down.example") return [502, "unreachable", "serveur injoignable"];
+  if (host === "down.example") return [424, "unreachable", "serveur injoignable"];
+  if (host === "protocol.example") return [424, "protocol_error", "réponse inattendue du serveur"];
   if (secret === "mauvais" || secret === "bad") return [422, "auth_failed", "identifiants refusés"];
   void kind;
   return null;
@@ -203,7 +207,8 @@ export async function handleAuthedOnboarding(
   const parts = path.slice("/v1/connectors".length).split("/").filter(Boolean);
   const kind = parts[0] as ConnectorKind | undefined;
   if (method === "GET" && parts.length === 0) {
-    send(200, { connectors: KINDS.map((k) => cardOf(state, k)), presets: { mail: MAIL_PRESETS, calendar: ["ical", "caldav"] } });
+    // `Connectors.presets()` : aide d'une ligne, régions, « bientôt » (Outlook sans OAuth), en plus des noms.
+    send(200, { connectors: KINDS.map((k) => cardOf(state, k)), presets: { mail: MAIL_PRESETS, calendar: ["ical", "caldav"], mail_help: MAIL_HELP, mail_regions: { zoho: ["eu", "com"] }, mail_soon: ["outlook"] } });
     return true;
   }
   if (!kind || !KINDS.includes(kind)) return false;

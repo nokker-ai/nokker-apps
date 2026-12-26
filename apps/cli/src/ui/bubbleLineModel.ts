@@ -6,7 +6,16 @@
  */
 import { bubbleLabel, bubbleTheme, type BubbleKindTheme } from "@nokker-apps/brand";
 import { lang } from "../i18n/index.js";
+import { stepsLine, taskTitleText } from "../atelier.js";
 import type { Bubble } from "@nokker-apps/sdk";
+
+/** Taille lisible d'un fichier proposé : « 812 o », « 3,4 Ko », « 1,2 Mo ». */
+export function fileSize(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "?";
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(".", ",")} Ko`;
+  return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`;
+}
 
 export const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 
@@ -59,14 +68,18 @@ export function bubbleLineModel(bubble: Bubble, spinnerFrame: number): BubbleLin
     glyph: ICON_GLYPH[theme.icon],
     color: theme.color,
     label: bubbleLabel(bubble.kind, lang()),
-    title: bubble.title,
+    title: bubble.kind === "task" ? taskTitleText(bubble) : bubble.title,
     statusGlyph: statusGlyphFor(bubble.status, spinnerFrame),
     hint:
       bubble.kind === "notify"
         ? `/goto ${bubble.state.from_thread}`
         : bubble.kind === "artifact"
           ? `page ${bubble.state.path}`
-          : null,
+          : bubble.kind === "file"
+            ? `${bubble.state?.name ?? bubble.title} (${fileSize(Number(bubble.state?.size))})`
+            : bubble.kind === "task"
+              ? stepsLine(bubble.state)
+              : null,
     shared: bubble.shared === true,
   };
 }

@@ -1,3 +1,5 @@
+import { ownThinking as isOwnThinking } from "../live/turnLive.js";
+import { TaskBar } from "../bubbles/TaskBody.js";
 import React, { useEffect, useRef, useState } from "react";
 import { FlowBox } from "../pretext/FlowBox.js";
 import { PAY_TOOL, liveTail, type LiveInput, type NokkerClient, type ThreadMessage } from "@nokker-apps/sdk";
@@ -7,7 +9,8 @@ import { MAX_IMAGES, readAsDataUrl, refusalText, refuseImage, type PendingImage 
 import { tr } from "../i18n/index.js";
 import { anchor } from "../showme/model.js";
 import { ListenButton } from "../voice/ListenButton.js";
-import { speechCapability } from "../voice/speech.js";
+import { forgetSpeechCapability, speechButtonShown, speechCapability } from "../voice/speech.js";
+import { useTermsPending } from "../terms/pending.js";
 import { Orb } from "../voice/Orb.js";
 import { orbEnabled } from "../voice/orbState.js";
 import { approvalStatusLabel } from "../ops/model.js";
@@ -16,8 +19,12 @@ import { splitImages, toolImagesByTurn } from "./imageOrigin.js";
 import { PhoneFetchedNote, PhoneFetchOffers, PhoneTaskNotes } from "./PhoneFetch.js";
 import { MaskedText, RedactContext } from "./redaction.js";
 import { useRedaction } from "./useRedaction.js";
+import { SLOW_AFTER_MS, isSlow } from "../sessions/pace.js";
 import { canAddText, clock, textAttachment, textPlugin, textRefusal } from "../platform/text.js";
-import type { RedactionMeta, TextAttachment } from "@nokker-apps/sdk";
+import type { FileAttachment, RedactionMeta, TextAttachment } from "@nokker-apps/sdk";
+import { useMachineUpload } from "../files/useMachineUpload.js";
+import { SshWindowBar } from "../ssh/SshWindowBar.js";
+import { UPLOAD_ACCEPT } from "../files/model.js";
 
 /** Conversation du fil courant. Les blocs `system` (bulle reçue, message d'une autre session) s'affichent en
  * ligne discrète : c'est le contexte que Nina voit. */
@@ -26,6 +33,8 @@ export function Chat({
   messages,
   streaming,
   live,
+  liveThinking,
+  ownThinking: ownSignal,
   startedMessage = null,
   sending,
   onSend,
@@ -39,6 +48,7 @@ export function Chat({
   costTotals = null,
   writing = [],
   hookNotice = null,
+  refusalNotice = null,
   onTrustHooks,
   empty,
   onCommand,
@@ -50,11 +60,14 @@ export function Chat({
   messages: ThreadMessage[];
   streaming: string | null;
   live?: { turn_id: string; text: string } | null;
+  /** « Réfléchit… » d'un tour lancé ailleurs (`turn.thinking`), et signal `nokker.thinking` du tour envoyé d'ici (`null` : pas de signal). */
+  liveThinking?: boolean;
+  ownThinking?: "start" | "end" | null;
   /** Message d'un autre client reçu par `turn.started` : montré dès le début du tour, remplacé par l'historique à la fin. */
   startedMessage?: { turn_id: string; text: string; truncated: boolean } | null;
   sending: boolean;
   /** Resolves `false` when nothing was sent: the text and images come back to the composer if it is still empty. */
-  onSend: (text: string, images: string[], texts?: TextAttachment[], opts?: { redaction?: RedactionMeta }) => Promise<boolean | void> | void;
+  onSend: (text: string, images: string[], texts?: TextAttachment[], opts?: { redaction?: RedactionMeta; files?: FileAttachment[] }) => Promise<boolean | void> | void;
   /** Fil courant : sert aux images de l'historique et au coût par tour (`<fil>:<index>`). */
   threadId?: string | null;
   client?: NokkerClient;
@@ -73,6 +86,8 @@ export function Chat({
   writing?: LiveInput[];
   /** X3 : hooks du dépôt pas encore de confiance sur ce fil. */
   hookNotice?: { count: number; notice: string } | null;
+  /** Refus d'office d'un appel (aucune carte) : le libellé du noyau, tel quel, jusqu'au tour suivant. */
+  refusalNotice?: string | null;
   onTrustHooks?: () => void;
   /** Fil vide : contenu d'accueil ; `fill` remplit la zone de saisie (sans envoyer). */
   empty?: (fill: (text: string) => void) => React.ReactNode;
@@ -102,6 +117,9 @@ export function Chat({
   // Orb only: the short moment between the end of the dictation and the text being ready.
   const [finalising, setFinalising] = useState(false);
   const [attachMenu, setAttachMenu] = useState(false);
+  // FILE-LOCAL.md : fichier déposé pour Nina sur la machine (derrière la capacité `local_files`).
+  const up = useMachineUpload(client, threadId);
+  const fileInRef = useRef<HTMLInputElement>(null);
   const [textBusy, setTextBusy] = useState(false);
   const [textNote, setTextNote] = useState<string | null>(null);
   const audioRef = useRef<HTMLInputElement>(null);
@@ -209,19 +227,25 @@ export function Chat({
   const [dragging, setDragging] = useState(false);
   // « Listen » (speaker): only when the core says reading aloud is available (GET /v1/speech).
   const [canSpeak, setCanSpeak] = useState(false);
+  // The terms to accept again lock the voice (core: `available: false`, `terms_outdated`): when they are accepted, ask again.
+  const termsPending = useTermsPending();
   useEffect(() => {
     let live = true;
-    if (client && threadId) void speechCapability(client).then((c) => live && setCanSpeak(!!c));
+    if (client && threadId) {
+      if (!termsPending) forgetSpeechCapability(client);
+      void speechCapability(client).then((c) => live && setCanSpeak(speechButtonShown(c)));
+    }
     return () => {
       live = false;
     };
-  }, [client, threadId]);
+  }, [client, threadId, termsPending]);
   const online = useOnline();
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   // Nina réfléchit : envoi en cours et aucun jeton reçu — le premier jeton streamé arrête le scanner KITT ; un
   // `nokker.reset` (appel fini en outils) remet `streaming` à "" et le relance (CLIENT-API.md §Streaming).
-  const thinking = sending && !streaming;
+  const thinking = isOwnThinking(sending, streaming, ownSignal ?? null);
+  const slow = useSlowTurn(sending, streaming);
   const toolImages = toolImagesByTurn(messages);
   let lastUserIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -237,8 +261,9 @@ export function Chat({
 
   function submit(): void {
     const t = draft.trim();
-    if ((!t && images.length === 0 && texts.length === 0) || sending || recording) return;
-    if (t && images.length === 0 && texts.length === 0 && onCommand?.(t)) {
+    const keptFiles = up.ready();
+    if ((!t && images.length === 0 && texts.length === 0 && keptFiles.length === 0) || sending || recording || up.busy) return;
+    if (t && images.length === 0 && texts.length === 0 && keptFiles.length === 0 && onCommand?.(t)) {
       setDraft("");
       return;
     }
@@ -249,13 +274,16 @@ export function Chat({
     setDraft("");
     setImages([]);
     setTexts([]);
+    const keptPending = up.files;
+    up.clear();
     setImgError(null);
     setTypedChoice(null);
-    void Promise.resolve(onSend(typed ? typed.text : t, kept.map((i) => i.dataUrl), keptTexts, typed ? { redaction: typed.meta } : undefined)).then((ok) => {
+    void Promise.resolve(onSend(typed ? typed.text : t, kept.map((i) => i.dataUrl), keptTexts, typed || keptFiles.length ? { ...(typed ? { redaction: typed.meta } : {}), ...(keptFiles.length ? { files: keptFiles } : {}) } : undefined)).then((ok) => {
       if (ok !== false) return void rd.commit();
       setDraft((d) => (d.trim() ? d : t));
       setImages((cur) => (cur.length ? cur : kept));
       setTexts((cur) => (cur.length ? cur : keptTexts));
+      up.restore(keptPending);
     });
   }
 
@@ -331,6 +359,12 @@ export function Chat({
               </FlowBox>
             </div>
           ) : null}
+          {liveThinking && !live?.text && streaming === null ? (
+            <div className="msg nina" data-live-thinking>
+              <NinaAvatar />
+              <ThinkingWord />
+            </div>
+          ) : null}
           {writing.map((w) => (
             <LiveWrite key={w.callId} w={w} />
           ))}
@@ -340,9 +374,16 @@ export function Chat({
               <FlowBox className="msg-body" text={streaming}><Markdown text={streaming} /></FlowBox>
             </div>
           ) : null}
+          {slow ? <SlowNote /> : null}
           <div ref={endRef} />
         </div>
       </div>
+      <SshWindowBar threadId={threadId} />
+      {refusalNotice ? (
+        <div className="hook-notice" role="status" data-refusal-notice>
+          <span>{refusalNotice}</span>
+        </div>
+      ) : null}
       {hookNotice ? (
         <div className="hook-notice" role="status">
           <span>
@@ -363,6 +404,19 @@ export function Chat({
           {costTotals.session ? <span>{tr("Session: {0}", costTotals.session)}</span> : null}
           <span>{tr("Today (UTC): {0}", costTotals.day)}</span>
         </p>
+      ) : null}
+      {up.files.length ? (
+        <div className="composer-files" data-composer-files>
+          {up.files.map((f) => (
+            <span key={f.id} className={`composer-file ${f.error ? "bad" : ""}`} data-composer-file={f.upload_id ? "ready" : f.error ? "error" : "sending"}>
+              <span className="composer-file-name">{f.name}</span>
+              {f.error ? <span className="fine" role="alert">{f.error}</span> : f.upload_id ? <span className="fine">{tr("Sent to the machine")}</span> : <span className="fine" role="status">{tr("Sending… {0}%", Math.round(f.progress * 100))}</span>}
+              <button type="button" className="icon-btn" aria-label={tr("Remove {0}", f.name)} onClick={() => up.remove(f.id)}>
+                <Icon name="close" size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
       ) : null}
       {images.length || imgError ? (
         <div className="composer-images">
@@ -481,6 +535,7 @@ export function Chat({
           )}
         </div>
       ) : null}
+      <TaskBar threadId={threadId} />
       {offlineAt != null ? (
         <p className="fine composer-offline" role="status" data-offline-copy>
           {ageMinutes(offlineAt) < 1
@@ -530,25 +585,33 @@ export function Chat({
           </span>
         ) : null}
         <span className="composer-attach">
+          {up.available ? (
+            <input ref={fileInRef} type="file" accept={UPLOAD_ACCEPT} hidden data-file-input onChange={(e) => { for (const f of Array.from(e.target.files ?? [])) up.add(f); e.target.value = ""; }} />
+          ) : null}
           <button
             type="button"
             className="icon-btn"
-            aria-label={tp ? tr("Attach") : tr("Attach an image")}
-            aria-haspopup={tp ? "menu" : undefined}
-            aria-expanded={tp ? attachMenu : undefined}
+            aria-label={tp || up.available ? tr("Attach") : tr("Attach an image")}
+            aria-haspopup={tp || up.available ? "menu" : undefined}
+            aria-expanded={tp || up.available ? attachMenu : undefined}
             {...anchor("attach")}
-            onClick={() => (tp ? setAttachMenu((v) => !v) : fileRef.current?.click())}
+            onClick={() => (tp || up.available ? setAttachMenu((v) => !v) : fileRef.current?.click())}
           >
             <Icon name="image" size={18} />
           </button>
-          {tp && attachMenu ? (
+          {(tp || up.available) && attachMenu ? (
             <span className="composer-attach-menu" role="menu">
               <button type="button" role="menuitem" onClick={() => { setAttachMenu(false); fileRef.current?.click(); }}>
                 <Icon name="image" size={16} /> {tr("An image")}
               </button>
-              <button type="button" role="menuitem" data-audio disabled={textBusy || !canAddText(texts)} onClick={() => { setAttachMenu(false); audioRef.current?.click(); }}>
+              {up.available ? (
+                <button type="button" role="menuitem" data-attach-file onClick={() => { setAttachMenu(false); fileInRef.current?.click(); }}>
+                  <Icon name="page" size={16} /> {tr("A file")}
+                </button>
+              ) : null}
+              {tp ? <button type="button" role="menuitem" data-audio disabled={textBusy || !canAddText(texts)} onClick={() => { setAttachMenu(false); audioRef.current?.click(); }}>
                 <Icon name="soundOn" size={16} /> {tr("An audio to transcribe")}
-              </button>
+              </button> : null}
             </span>
           ) : null}
         </span>
@@ -707,29 +770,35 @@ function Message({ m, thinking = false, images = null, toolImages = null, attach
   );
 }
 
+/** Cache des URL `blob:` par fil et empreinte : une image se lit UNE fois par session. Avant (07.12), l'effet dépendait du
+ * tableau `images` recréé à chaque rendu du chat : chaque rendu révoquait l'URL affichée et relisait l'image (~10/s dans
+ * les logs) ; iOS repeint alors une `<img>` révoquée cassée et n'affiche que son `alt` (le nom du fichier). */
+const imageUrlCache = new Map<string, Promise<string>>();
+
 /** Images d'un message de l'historique (X7) : lues avec l'en-tête d'auth puis montrées en URL `blob:` (une balise
  * `<img>` seule n'enverrait pas le jeton). Indisponible : une vignette grise nommée, jamais d'erreur bloquante. */
 function MessageImages({ client, threadId, images }: { client: NokkerClient; threadId: string; images: NonNullable<ThreadMessage["images"]> }): React.ReactElement {
   const [urls, setUrls] = useState<Record<string, string | null>>({});
+  const shas = images.map((im) => im.sha256).join(",");
   useEffect(() => {
     let live = true;
-    const made: string[] = [];
-    for (const im of images) {
-      client.getThreadImage(threadId, im.sha256).then(
-        (blob) => {
-          const u = URL.createObjectURL(blob);
-          made.push(u);
-          if (live) setUrls((cur) => ({ ...cur, [im.sha256]: u }));
-          else URL.revokeObjectURL(u);
-        },
-        () => live && setUrls((cur) => ({ ...cur, [im.sha256]: null })),
+    for (const sha of shas ? shas.split(",") : []) {
+      const key = `${threadId}:${sha}`;
+      let p = imageUrlCache.get(key);
+      if (!p) {
+        p = client.getThreadImage(threadId, sha).then((blob) => URL.createObjectURL(blob));
+        imageUrlCache.set(key, p);
+        p.catch(() => imageUrlCache.delete(key)); // échec (401 passager…) : relu au prochain affichage
+      }
+      p.then(
+        (u) => live && setUrls((cur) => (cur[sha] === u ? cur : { ...cur, [sha]: u })),
+        () => live && setUrls((cur) => ({ ...cur, [sha]: null })),
       );
     }
     return () => {
       live = false;
-      made.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [client, threadId, images]);
+  }, [client, threadId, shas]);
   return (
     <div className="msg-images">
       {images.map((im) => {
@@ -844,6 +913,26 @@ function thinkingWord(i: number): string {
     default:
       return "";
   }
+}
+
+/** Vrai quand un tour en cours n'a rien donné depuis SLOW_AFTER_MS : le minuteur repart à l'envoi et à chaque jeton reçu. */
+function useSlowTurn(sending: boolean, streaming: string | null): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!sending) return;
+    const t = setTimeout(() => setSlow(isSlow(SLOW_AFTER_MS)), SLOW_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [sending, streaming]);
+  return slow;
+}
+
+function SlowNote(): React.ReactElement {
+  return (
+    <p className="fine slow-note" role="status" data-slow-note>
+      {tr("This is taking longer than usual. Nina is still working on it.")}
+    </p>
+  );
 }
 
 function ThinkingWord(): React.ReactElement {

@@ -23,6 +23,29 @@ const code = async (p: Promise<unknown>): Promise<string | number> => {
   }
 };
 
+describe("foyer — mail d'invitation (noyau a0c1e765)", () => {
+  it("chaque invitation porte l'état de son mail ; une adresse « bounce » échoue", async () => {
+    const c = await start("payer");
+    const seeded = (await c.getHousehold()).invitations!.find((iv) => iv.state === "pending")!;
+    expect(seeded.mail).toMatchObject({ state: "sent", error: "" });
+    const ok = await c.inviteToHousehold("nouvelle@example.org", "adult");
+    expect(ok.mail).toMatchObject({ state: "sent", error: "" });
+    const bad = await c.inviteToHousehold("bounce@example.org", "adult");
+    expect(bad.mail).toMatchObject({ state: "failed", error: "send_failed" });
+  });
+
+  it("renvoi : 2 renvois au plus (3 envois), puis 409 mail_limit ; invitation inconnue ou annulée refusée", async () => {
+    const c = await start("payer");
+    const iv = await c.inviteToHousehold("renvoi@example.org", "adult");
+    expect((await c.resendHouseholdInvitation(iv.id, "fr")).mail?.state).toBe("sent");
+    expect((await c.resendHouseholdInvitation(iv.id)).mail?.state).toBe("sent");
+    expect(await code(c.resendHouseholdInvitation(iv.id))).toBe("mail_limit");
+    expect(await code(c.resendHouseholdInvitation("iv_inconnu00000"))).toBe("not_found");
+    await c.revokeHouseholdInvitation(iv.id);
+    expect(await code(c.resendHouseholdInvitation(iv.id))).toBe("not_pending");
+  });
+});
+
 describe("foyer (X23, §7.29)", () => {
   it("drapeau éteint : 404 partout, comme le noyau", async () => {
     const c = await start("off");

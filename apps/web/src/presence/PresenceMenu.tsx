@@ -4,8 +4,8 @@
  * stay in the cards. The panel refreshes on `presence.changed`; read-only for a household member who is not the payer.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { NokkerClient, NokkerEvent, PresenceView } from "@nokker-apps/sdk";
-import { tr } from "../i18n/index.js";
+import { unavailableHint, type NokkerClient, type NokkerEvent, type PresenceView } from "@nokker-apps/sdk";
+import { shellLang, tr } from "../i18n/index.js";
 import { Icon } from "../icons.js";
 import { activityText, applyChange, attentionCount, canOpen, destination, entryName, grouped, groupTitle, statusText, type Destination } from "./model.js";
 import { off as offCap } from "../capabilities.js";
@@ -27,6 +27,18 @@ export function PresenceMenu({
   const root = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Agents de la Maison indisponibles : la phrase du noyau (GET /house) à la place de « indisponible » / « en pause » nu.
+  const [houseHints, setHouseHints] = useState<Record<string, string>>({});
+  const loadHints = useCallback(() => {
+    client.getHouse().then(
+      (h) => setHouseHints(Object.fromEntries(h.agents.filter((a) => !a.available).flatMap((a) => { const s = unavailableHint(a, shellLang()); return s ? [[a.slug, s] as const] : []; }))),
+      () => undefined, // pas de Maison pour ce compte : rien à préciser
+    );
+  }, [client]);
+  // Une lecture par ouverture du panneau (jamais en boucle).
+  useEffect(() => {
+    if (open) loadHints();
+  }, [open, loadHints]);
   const load = useCallback(() => {
     if (offCap("presence")) return setOn(false);
     client.getPresence().then(
@@ -116,6 +128,7 @@ export function PresenceMenu({
                         <span className="presence-text">
                           <span className="presence-name">{entryName(e)}</span>
                           <span className="presence-act" data-act={e.activity?.code ?? "status"}>{activityText(e.activity) ?? statusText(e.status)}</span>
+                          {e.kind === "house" && houseHints[e.id.replace(/^house:/, "")] ? <span className="presence-hint fine" data-house-hint>{houseHints[e.id.replace(/^house:/, "")]}</span> : null}
                         </span>
                       </>
                     );

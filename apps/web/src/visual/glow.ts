@@ -12,6 +12,7 @@
 
 export const GLOW_STORAGE_KEY = "nokker.web.glow";
 export const GLOW_CLASS = "nk-glow";
+import { isLite } from "./liteState.js";
 
 export type GlowMode = "off" | "static" | "css" | "webgl";
 
@@ -92,7 +93,7 @@ export function resetGlowProbeForTests(): void {
 
 export function prefersReducedMotion(): boolean {
   try {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return isLite() || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   } catch {
     return false;
   }

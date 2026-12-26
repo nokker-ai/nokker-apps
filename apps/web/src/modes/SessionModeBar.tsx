@@ -71,13 +71,21 @@ export function SessionModeBar({
   const [refused, setRefused] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadMode = useCallback(async (): Promise<void> => {
-    if (kind === "local") return setState(await client.getLocalSessionMode(threadId));
+  /** Lit le mode ; rend l'état de la session (`idle` : bac à sable arrêté). */
+  const loadMode = useCallback(async (): Promise<string> => {
+    if (kind === "local") {
+      setState(await client.getLocalSessionMode(threadId));
+      return "active";
+    }
     const [s, list] = await Promise.all([client.getCodeSession(sessionId), client.listCodeSessions()]);
     const mode = s.mode as PermissionMode;
     setState((cur) => cur ?? { mode, modes: list.modes as PermissionMode[], effective: mode });
+    return s.status;
   }, [client, kind, threadId, sessionId]);
 
+  // Plan de la session : lu UNE fois à l'ouverture et à la reprise, toujours SANS argument (lecture de CETTE session : le noyau 253264aa
+  // n'y pose ni porte ni carte ; avec un argument, c'est une écriture, refusée hors tour). Ensuite `todo.updated` (liste entière)
+  // suffit : pas de relecture à chaque `turn.done`.
   const loadPlan = useCallback(async (): Promise<void> => {
     const out = kind === "local" ? await client.callLocalTool(threadId, "todo") : await client.callCodeSessionTool(sessionId, "todo");
     if (!("content" in out) || out.is_error) return setTodos(null);
@@ -102,13 +110,12 @@ export function SessionModeBar({
         if (!sameThread(e as { thread_id?: string }, threadId)) return;
         if (e.type === "session.mode") setState((cur) => (cur ? { ...cur, mode: e.mode, effective: e.effective ?? e.mode } : cur));
         else if (e.type === "todo.updated" && Array.isArray(e.items)) setTodos(e.items);
-        else if (e.type === "todo.updated" || e.type === "turn.done") void loadPlan().catch(() => undefined);
         else if (e.type === "tool.result") {
           const why = refusalReason(e);
           if (why) setRefused(why);
         }
       }),
-    [onEvent, threadId, loadPlan],
+    [onEvent, threadId],
   );
 
   const change = async (mode: PermissionMode): Promise<SessionModeState | null> => {

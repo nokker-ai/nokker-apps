@@ -7,8 +7,12 @@ interface ImportMetaEnv {
   readonly VITE_NOKKER_GUIDE?: string;
   /** Kiosque HDMI d'un Lokkal (`/kiosk`), éteint par défaut. */
   readonly VITE_NOKKER_KIOSK?: string;
+  /** "1" : vues beta Incidents et Plan (tiroir, palette, sondes). Éteintes par défaut. */
+  readonly VITE_NOKKER_OPS_BETA?: string;
   /** "0" : no voice orb (the UI is as without it). On by default. */
   readonly VITE_NOKKER_ORB?: string;
+  /** Adresse de la Mini App Telegram d'approbation (https://t.me/<bot>/<app>) quand le noyau ne la donne pas avec la carte. */
+  readonly VITE_NOKKER_TELEGRAM_MINIAPP_URL?: string;
   /** Drapeau `onboarding_avatar` : "1" ajoute l'étape « Ton Nokker » (nom, voix, avatar 3D) au parcours d'invitation. Éteint par défaut. */
   readonly VITE_NOKKER_ONBOARDING_AVATAR?: string;
   readonly VITE_NOKKER_NINA_LIVE?: string;

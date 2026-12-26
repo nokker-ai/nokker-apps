@@ -59,3 +59,12 @@ export function userErrorText(err: unknown): string {
       return String(err instanceof Error ? err.message : err);
   }
 }
+
+/** What the toast says when a SEND failed: the service being out of reach (network down, 5xx) is said as « unavailable »
+ * with what to do next; any other failure keeps its own plain-words text. The message is always back in the box. */
+export function sendFailureText(err: unknown): string {
+  const kind = errorKind(err);
+  if (kind === "network" || kind === "server") return tr("Nokker is unavailable right now. Your message is back in the text box: send it again in a moment.");
+  const why = userErrorText(err);
+  return `${why}${/[.!?…]$/.test(why) ? "" : "."} ${tr("Your message is back in the box.")}`;
+}

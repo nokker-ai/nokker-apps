@@ -20,6 +20,8 @@ export type SlashCommand =
   | { kind: "agents"; action: "list" | "view" | "cancel"; id: string | null }
   | { kind: "memory"; action: "list" | "view" | "forget"; name: string | null }
   | { kind: "cost" }
+  | { kind: "scripts"; action: "list" | "pause" | "resume" | "run" | "remove" | "rollback"; target: string | null }
+  | { kind: "steer"; text: string }
   | { kind: "mode"; name: string | null }
   | { kind: "model"; name: string | null }
   | { kind: "diagnostics"; path: string | null }
@@ -75,6 +77,8 @@ function helpRows(): Array<[string, string]> {
     ["/memory [note]", t("what the project memory knows: learned notes and instruction file sections; with a name, the note")],
     ["/memory forget <note>", t("forget a learned note (after confirmation)")],
     ["/diagnostics [path]", t("language diagnostics: last state per file; with a path, ask the core's language server")],
+    ["/scripts [pause|resume|run|rollback|remove <id|name>]", t("scheduled scripts (Atelier): state, next run, last value; with an action, act on one (remove and rollback ask first)")],
+    ["/steer <instruction>", t("Give an instruction to the running task, taken at the next step")],
     ["/cost", t("session and day cost: tokens, and the amount when the model has a price")],
     ["/model [name]", t("list the models of this machine (router, your keys, local models) and the default; with a name, change the default of the whole machine (after confirmation)")],
     ["/mode [name]", t("permission mode of this session (chosen, in effect, available); with a name, change it for this session only")],
@@ -152,6 +156,13 @@ export function parseSlashCommand(line: string): SlashCommand {
     }
     case "cost":
       return { kind: "cost" };
+    case "scripts": {
+      const [a, ...more] = rest.split(/\s+/).filter(Boolean);
+      if (a && /^(pause|resume|run|remove|rollback)$/.test(a)) return { kind: "scripts", action: a as "pause" | "resume" | "run" | "remove" | "rollback", target: more.join(" ") || null };
+      return { kind: "scripts", action: "list", target: null };
+    }
+    case "steer":
+      return { kind: "steer", text: rest };
     case "mode":
       return { kind: "mode", name: rest.split(/\s+/)[0] || null };
     case "model":

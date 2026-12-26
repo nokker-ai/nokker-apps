@@ -39,6 +39,8 @@ export interface HouseholdInvitation {
   created_at: string;
   expires_at: string;
   decided_at: string | null;
+  /** Mail d'invitation (noyau a0c1e765) : `state` "" (aucun envoi tenté) | "sent" | "failed", `at` dernier essai, `error` code court. */
+  mail?: { state: "" | "sent" | "failed"; at: string | null; error: string };
 }
 
 export interface HouseholdPolicy {

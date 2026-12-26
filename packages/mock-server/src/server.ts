@@ -66,7 +66,15 @@ import { handleOwnCard } from "./owncard.js";
 import { handlePayments, payChallengeBinding, payDecided, payProofRefusal } from "./payments.js";
 import { handleHouse } from "./house.js";
 import { handlePresence } from "./presence.js";
+import { handleFiles, noteKinds } from "./files.js";
+import { handleSshSession, sshOn, SSH_CLOSE_RE, SSH_READ_RE } from "./ssh-session.js";
+import { handleReopenDev, markOpened, registryState, reopenOn, sessionState } from "./local-reopen.js";
+import { handleLocalFiles } from "./local-files.js";
+import { publishLiveStream, streamEventsOn, thinkingSseLine } from "./stream-events.js";
+import { handleBrowserControl, handleEpisode, handleTask } from "./browser-control.js";
 import { handleGuide } from "./guide.js";
+import { handleAtelierDev, handleAtelierLocal, handleAtelierScripts } from "./atelier.js";
+import { handleFirstSteps } from "./first-steps.js";
 import { handleGlance } from "./glance.js";
 import { handlePersona } from "./persona.js";
 import { handleNinaLive } from "./ninaLive.js";
@@ -83,6 +91,7 @@ import { handleSpeech } from "./speech.js";
 import { handleCloudByok } from "./cloud-byok.js";
 import { capabilitiesOn, mockCapabilities } from "./capabilities.js";
 import { handleLocalPasskey } from "./local-passkey.js";
+import { handleDevLongCard } from "./dev-long-card.js";
 import { handleScreensDev, handleScreensFrame, handleScreensFrameUrl } from "./screens.js";
 import { handleLink, handleLinkDev } from "./link.js";
 import { handleGatewayAuthorize, handleGatewayRelay } from "./gateway.js";
@@ -98,6 +107,9 @@ import { cleanRedaction, guardFor, handleRedactRules, markersIn, maskedPersistRe
 import { handlePhoneNode, handlePhoneSession, phoneDecisionRefusal } from "./phone.js";
 import { handleBrowserPublic, handleBrowserSession } from "./browser.js";
 import { handleSites, handleSitesScreen } from "./sites.js";
+
+/** Consignes `guide` reçues par fil (mock : 3 au plus avant `429 too_many_guides`). */
+const taskGuides = new Map<string, number>();
 
 export const MOCK_TOTP_CODE = "000000";
 /** `turn.started.user_message` (noyau 1ce737f1) : le texte de la personne, 16 Kio au plus (octets UTF-8), `truncated` au-delà ; rien si vide. */
@@ -140,7 +152,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 function corsHeaders(): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Session-Id, X-Nokker-Stream-Tokens, X-Nokker-Surface, X-Nokker-Node-Proof, Last-Event-ID",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Session-Id, X-Nokker-Stream-Tokens, X-Nokker-Surface, X-Nokker-Kinds, X-Nokker-Lang, X-Nokker-Node-Proof, Last-Event-ID",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
   };
 }
@@ -321,6 +333,9 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     }
     const id = randomId("dev");
     const now = new Date().toISOString();
+    // Comme le noyau : un appareil enrôlé AVEC une session du compte reste `pending` (il ne décide qu'après confirmation :
+    // TOTP, hôte, ou co-signature d'un appareil fort — APPROVALS.md §3.1ter).
+    const sessionUser = authUser(state, req);
     const device: MockDeviceRecord = {
       id,
       code: id.slice(4, 10), // 6 car. — APPROVALS.md §3.1 : "identifiant COURT (6 car. hex)"
@@ -328,11 +343,11 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       publicKeySpkiB64Url: String(body.public_key_spki ?? ""),
       // simplification #2 (sauf `devicePending` : appareil `pending` tant qu'il n'est pas confirmé par TOTP,
       // `user` déclaré obligatoire — APPROVALS.md §3.1bis).
-      status: state.devicePending ? "pending" : "approved",
+      status: state.devicePending || sessionUser ? "pending" : "approved",
       created_at: now,
-      approved_at: state.devicePending ? null : now,
-      approved_via: state.devicePending ? null : "mock-auto",
-      user: state.devicePending ? String(body.user ?? "") || MOCK_USER : MOCK_USER,
+      approved_at: state.devicePending || sessionUser ? null : now,
+      approved_via: state.devicePending || sessionUser ? null : "mock-auto",
+      user: sessionUser ?? (state.devicePending ? String(body.user ?? "") || MOCK_USER : MOCK_USER),
     };
     state.devices.set(id, device);
     sendJson(res, 201, deviceToJson(device));
@@ -348,6 +363,13 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
   const deviceMatch = path.match(/^\/v1\/devices\/([^/]+)$/);
   if (method === "DELETE" && deviceMatch) {
     if (!authUser(state, req)) return void sendJson(res, 401, { error: { message: "unauthorized" } });
+    // Le dernier appareil qui peut approuver (confirmé autrement que par code e-mail, avec une clé de passkey) ne part qu'avec
+    // confirm=true : sinon le compte ne peut plus rien approuver (noyau : 409 last_deciding_device).
+    const target = state.devices.get(deviceMatch[1]!);
+    const deciding = (d: MockDeviceRecord): boolean => d.status === "approved" && !!d.approved_via && d.approved_via !== "email" && d.approved_via !== "mock-auto";
+    if (target && deciding(target) && url.searchParams.get("confirm") !== "true" && ![...state.devices.values()].some((d) => d.id !== target.id && d.user === target.user && deciding(d))) {
+      return void sendJson(res, 409, { error: { code: "last_deciding_device", message: "dernier appareil qui peut approuver" } });
+    }
     state.devices.delete(deviceMatch[1]!);
     sendJson(res, 204, {});
     return;
@@ -372,6 +394,56 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     }
     sendJson(res, 200, deviceToJson(device));
     return;
+  }
+
+  // APPROVALS.md §3.1ter chemin A — co-signature d'un appareil `pending` par un appareil FORT du même compte.
+  const cosignMatch = path.match(/^\/v1\/devices\/([^/]+)\/cosign(\/challenge)?$/);
+  if (method === "POST" && cosignMatch) {
+    const sender = authUser(state, req);
+    if (!sender) return void sendJson(res, 401, { error: { message: "unauthorized" } });
+    const body = await readJsonBody(req);
+    const target = state.devices.get(cosignMatch[1]!);
+    if (!target || target.user !== sender) return void sendJson(res, 403, { error: { message: "cet appareil n'appartient pas à l'identité résolue" } });
+    const approver = state.devices.get(String(body.approver_device_id ?? ""));
+    if (!approver) return void sendJson(res, 404, { error: { message: "appareil inconnu", code: "device_unknown" } });
+    if (target.status !== "pending") return void sendJson(res, 400, { error: { message: `appareil déjà ${target.status}`, code: "proof_invalid" } });
+    if (approver.user !== target.user) return void sendJson(res, 400, { error: { message: "l'appareil qui co-signe doit être du même compte", code: "proof_invalid" } });
+    // Fort = confirmé par un autre moyen que le code e-mail (le noyau : invitation, telegram, totp, cli, device, recovery).
+    if (approver.status !== "approved" || approver.approved_via === "email" || !approver.publicKeySpkiB64Url) {
+      return void sendJson(res, 403, { error: { message: "strong_device_required", code: "strong_device_required" } });
+    }
+    const scope = `cosign:${target.id}`;
+    if (cosignMatch[2]) {
+      const nonce = randomId("nonce");
+      const expMs = Date.now() + 120_000;
+      const challenge = canonicalJson({ approval_id: scope, args_sha256: createHash("sha256").update(target.publicKeySpkiB64Url).digest("hex"), aud: "nokker-device-cosign", exp: expMs, nonce });
+      state.challenges.set(nonce, { nonce, exp: expMs, scope, used: false });
+      return void sendJson(res, 200, { challenge, nonce, exp: Math.floor(expMs / 1000) });
+    }
+    const challenge = String(body.challenge ?? "");
+    let parsed: { nonce?: string; aud?: string } = {};
+    try {
+      parsed = challenge ? JSON.parse(challenge) : {};
+    } catch {
+      return void sendJson(res, 400, { error: { message: "défi invalide" } });
+    }
+    const record = parsed.nonce ? state.challenges.get(parsed.nonce) : undefined;
+    if (!record || record.used || record.exp < Date.now() || record.scope !== scope || parsed.aud !== "nokker-device-cosign") {
+      return void sendJson(res, 401, { error: { message: "défi expiré, inconnu ou déjà utilisé" } });
+    }
+    const w = (body.webauthn && typeof body.webauthn === "object" ? body.webauthn : {}) as Record<string, unknown>;
+    const expected = new Uint8Array(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(`${challenge}.cosign`)));
+    const result = await verifyWebAuthnAssertion(
+      approver.publicKeySpkiB64Url,
+      { clientDataJSONB64: String(w.client_data_json ?? ""), authenticatorDataB64: String(w.authenticator_data ?? ""), signatureDERB64: String(w.signature ?? "") },
+      expected,
+    );
+    if (!result.ok) return void sendJson(res, 401, { error: { message: `WebAuthn invalide : ${result.reason}` } });
+    record.used = true;
+    target.status = "approved";
+    target.approved_at = new Date().toISOString();
+    target.approved_via = `device:${approver.id}`;
+    return void sendJson(res, 200, deviceToJson(target));
   }
 
   // Route RÉELLE du noyau depuis le 18.10.2026 (APPROVALS.md §3.6) — aucune identité requise :
@@ -403,6 +475,37 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     process.env.MOCK_CAPABILITIES = b.on === true ? "1" : "0";
     return void sendJson(res, 200, { on: b.on === true });
   }
+  // Tests : retire du compte tous les appareils qui peuvent approuver SAUF `keep` (le parcours « dernier appareil » en a besoin :
+  // les autres parcours laissent des appareils d'invitation sur le compte partagé). Corps : {keep}.
+  if (method === "POST" && path === "/v1/dev/prune-deciding-devices") {
+    const b = await readBody();
+    for (const [id, d] of [...state.devices]) if (id !== b.keep && d.status === "approved" && !!d.approved_via && d.approved_via !== "email" && d.approved_via !== "mock-auto") state.devices.delete(id);
+    return void sendJson(res, 200, { kept: b.keep });
+  }
+  // Tests : sessions de code à rouvrir (MOCK_REOPEN=1) : `/v1/dev/local-restart`, `/v1/dev/local-registry {unreadable}`.
+  if (reopenOn() && (path === "/v1/dev/local-restart" || path === "/v1/dev/local-registry")) {
+    if (handleReopenDev(state, method, path, method === "POST" ? await readBody() : {}, (st, obj) => sendJson(res, st, obj))) return;
+  }
+  // Fenêtre de diagnostic ssh (MOCK_SSH_SESSION=1) : route « Fermer » et route de test `/v1/dev/ssh-session`.
+  if (sshOn() && ((method === "POST" && (path === "/v1/dev/ssh-session" || SSH_CLOSE_RE.test(path))) || (method === "GET" && SSH_READ_RE.test(path)))) {
+    if (handleSshSession(state, method, path, req.headers, method === "POST" ? await readBody() : {}, (st, obj) => sendJson(res, st, obj))) return;
+  }
+  // Tests : allume/éteint `features.code` (sessions de code) sans relancer le mock. Corps : {on: boolean}.
+  if (method === "POST" && path === "/v1/dev/code") {
+    const b = await readBody();
+    state.code = b.on === true;
+    return void sendJson(res, 200, { on: state.code });
+  }
+  // Tests : `thread.updated` pour un fil que le noyau NE LISTE PAS (sous-agent `<fil>/sa-…`, copie…), comme le vrai noyau.
+  // Corps : {id, title?}. Le fil n'entre pas dans GET /v1/threads.
+  if (method === "POST" && path === "/v1/dev/unlisted-thread-event") {
+    const b = await readBody();
+    const id = String(b.id ?? "");
+    if (!id) return void sendJson(res, 400, { error: { message: "id requis" } });
+    const now = new Date().toISOString();
+    state.publish({ type: "thread.updated", thread: { id, title: String(b.title ?? "session de code"), owner: MOCK_USER, members: [MOCK_USER], created_at: now, updated_at: now, working: false, unread: 1, bubble_count: 7, last_snippet: "Je ne peux pas écrire ce fichier" } } as never);
+    return void sendJson(res, 202, { id });
+  }
   // Tests : un tour lancé par un AUTRE client (CLI…) sur un fil de la démo : `turn.started` avec `user_message`, tenu ouvert
   // `hold_ms`, puis l'historique et la réponse. Corps : {text, hold_ms?, thread_id? | title?}.
   if (method === "POST" && path === "/v1/dev/remote-turn") {
@@ -414,8 +517,22 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     const rec = state.ensureThread(tid, MOCK_USER);
     const turnId = `${tid}:${rec.turns.length}`;
     state.publish({ type: "turn.started", thread_id: tid, turn_id: turnId, ...startedMessage(text) });
-    setTimeout(() => state.appendTurn(tid, text, `Reply to the other client: ${text.slice(0, 40)}`, { channel: "cli", sender: MOCK_USER }), Math.max(0, Number(b.hold_ms ?? 1500)));
+    // MOCK_STREAM_EVENTS=1 : le noyau dit « réfléchit… » dès l'envoi de l'appel au modèle (pendant les `hold_ms` du tour).
+    if (streamEventsOn()) state.publish({ type: "turn.thinking", thread_id: tid, turn_id: turnId, call_index: 0, state: "start" });
+    setTimeout(() => state.appendTurn(tid, text, typeof b.reply === "string" ? b.reply : `Reply to the other client: ${text.slice(0, 40)}`, { channel: "cli", sender: MOCK_USER }), Math.max(0, Number(b.hold_ms ?? 1500)));
     return void sendJson(res, 202, { thread_id: tid, turn_id: turnId });
+  }
+  // Tests : refus d'office d'un appel d'outil (aucune carte) : `tool.result` refusé, règle `command:too_long` (noyau 9.48.2), libellé GELÉ pour la personne (`reason_label`, fr/en d'après Accept-Language) ;
+  // `no_label: true` : noyau d'avant (le champ manque). Corps : {thread_id? | title?, no_label?}.
+  if (method === "POST" && path === "/v1/dev/refused-call") {
+    const b = await readBody();
+    const byTitle = b.title ? [...state.threads.values()].find((r) => r.thread.title === String(b.title))?.thread.id : undefined;
+    const tid = String(b.thread_id ?? byTitle ?? [...state.threads.keys()][0] ?? "");
+    if (!tid) return void sendJson(res, 404, { error: { message: "aucun fil" } });
+    const fr = String(req.headers["accept-language"] ?? "").toLowerCase().startsWith("fr");
+    const label = fr ? "Commande trop longue pour être affichée : non proposée, rien exécuté" : "Command too long to be shown: not offered, nothing was run";
+    state.publish({ type: "tool.result", thread_id: tid, turn_id: `${tid}:0`, call_id: randomId("call"), name: "terminal", is_error: true, status: "refused", reason: typeof b.reason === "string" ? b.reason : "command:too_long", content: "MODEL-ONLY TEXT: this command exceeds 8000 characters, split it.", ...(b.no_label === true ? {} : { reason_label: label }) } as never);
+    return void sendJson(res, 202, { thread_id: tid, label });
   }
   if (method === "POST" && path === "/v1/dev/demo-session") {
     const token = randomId("sess");
@@ -514,6 +631,26 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
 
   // Tout ce qui suit exige une session valide.
   const user = authUser(state, req);
+  noteKinds(state, req.headers["x-nokker-kinds"], path);
+  // Fichiers proposés : le lien signé (`?t=`) tient lieu de jeton ; la porte « non autorisé » est dans le module.
+  if (path === "/v1/dev/atelier-scripts" && (await handleAtelierScripts(state, LOCAL_OWNER, method, path, readBody, (st, obj) => sendJson(res, st, obj)))) return;
+  if (path === "/v1/dev/atelier-install" && (await handleAtelierDev(state, method, path, readBody, (st, obj) => sendJson(res, st, obj)))) return;
+  if (path === "/v1/dev/task" && (await handleTask(state, method, path, readBody, (st, obj) => sendJson(res, st, obj)))) return;
+  if (path === "/v1/dev/episode" && (await handleEpisode(state, method, path, readBody, (st, obj) => sendJson(res, st, obj)))) return;
+  if (path.startsWith("/v1/dev/browser-control") && (await handleBrowserControl(state, method, path, readBody, (st, obj) => sendJson(res, st, obj)))) return;
+  if (path === "/v1/dev/file-bubble" || path === "/v1/dev/last-kinds") {
+    if (await handleFiles(state, user ?? MOCK_USER, method, path, url.searchParams, readBody, (st, obj) => sendJson(res, st, obj), res, corsHeaders())) return;
+  }
+  // Banc : les capacités du mock AVEC `local_files`, même quand `MOCK_CAPABILITIES` est éteint (le journey e2e les sert à la page par `page.route`).
+  // Tests : les capacités d'un LOKKAL (jeton local) telles que le mock les sert avec MOCK_CAPABILITIES=1, sans exiger ce drapeau pour toute la suite (MOCK_PROVENANCE y ajoute `provenance`).
+  if (path === "/v1/dev/capabilities-local") return void sendJson(res, 200, mockCapabilities(state, true));
+  if (path === "/v1/dev/capabilities-full") return void sendJson(res, 200, (() => { const c = mockCapabilities(state, false); return { ...c, features: { ...c.features, local_files: true } }; })());
+  if (path.startsWith("/v1/dev/local-") || /^\/v1\/(local|link\/machines\/mc_[0-9a-f]{16})\/(files|uploads)(\/|$)/.test(path)) {
+    // Lien signé `?t=` : tient lieu de jeton pour un GET de fichier de la machine (comme `/v1/files`).
+    const sig = !user && method === "GET" && url.searchParams.has("t");
+    if (await handleLocalFiles(state, sig ? MOCK_USER : (user ?? (path.startsWith("/v1/dev/") ? MOCK_USER : null)), method, path, url.searchParams, req, readBody, (st, obj) => sendJson(res, st, obj), res, corsHeaders())) return;
+  }
+  if (!user && path.startsWith("/v1/files/") && (await handleFiles(state, null, method, path, url.searchParams, readBody, (st, obj) => sendJson(res, st, obj), res, corsHeaders()))) return;
   if (!user && path !== "/v1/chat/completions") {
     return void sendJson(res, 401, { error: { message: "unauthorized" } });
   }
@@ -557,6 +694,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
   if (await handleAutoReview(state, user, method, path, (st, obj) => sendJson(res, st, obj))) return;
   if (handleSpeech(state, user, method, path, res)) return;
   if (await handleLocalPasskey(state, user, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
+  if (await handleDevLongCard(state, user, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
   if (handleScreensDev(state, user, method, path, (st, obj) => sendJson(res, st, obj))) return;
   if (await handleLocalMail(state, user, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
   if (await handleAccord(state, user, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
@@ -565,7 +703,9 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
   if (await handleCode(state, user, method, url, readBody, (st, obj) => sendJson(res, st, obj))) return;
   if (await handleSessionMode(state, user, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
   if (await handleKernelGoal(state, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
+  if (path.startsWith("/v1/files")) { if (await handleFiles(state, user, method, path, url.searchParams, readBody, (st, obj) => sendJson(res, st, obj), res, corsHeaders())) return; }
   if (await handlePresence(state, user ?? MOCK_USER, method, path, (st, obj) => sendJson(res, st, obj))) return;
+  if (handleFirstSteps(state, method, path, String(req.headers["x-nokker-surface"] ?? ""), (st, obj) => sendJson(res, st, obj))) return;
   if (await handleGuide(state, user ?? MOCK_USER, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
   if (await handleHouse(state, user ?? MOCK_USER, method, url, readBody, (st, obj) => sendJson(res, st, obj))) return;
   if (await handleConsolidation(state, method, url, readBody, (st, obj) => sendJson(res, st, obj))) return;
@@ -616,6 +756,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       threadId = rec.thread.id;
     }
     state.localSessions.set(threadId, { cwd, root, backend: "mock" });
+    markOpened(state, threadId);
     state.publishThread(threadId);
     // Drapeau `local.project_skills` (§7.21.3) : état des skills du dépôt ; éteint, pas de clé `skills`.
     const skills = state.projectSkills ? openProjectSkills(state, threadId, cwd, root) : null;
@@ -645,11 +786,12 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
         last_turn_at: last ? new Date(last).toISOString() : null,
         working: state.activeTurns.has(id) || state.threadBusy(id),
         pending_approvals: pending,
+        ...(reopenOn() ? { state: sessionState(state, id) } : {}),
         _u: rec.thread.updated_at,
       };
     });
     out.sort((a, b) => a._u.localeCompare(b._u)); // ordre du noyau : les plus anciennes d'abord
-    return void sendJson(res, 200, { sessions: out.map(({ _u, ...r }) => (void _u, r)), roots: state.localRoots ?? [] });
+    return void sendJson(res, 200, { sessions: out.map(({ _u, ...r }) => (void _u, r)), roots: state.localRoots ?? [], ...(reopenOn() ? { registry: registryState(state) } : {}) });
   }
   // ---- Coût par tour (LOKKAL.md §7.6) : totaux de la session et du jour, lecture seule ------------
   if (method === "GET" && path === "/v1/local/cost") {
@@ -736,6 +878,21 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     const r = await handleLocalToolCall(state, await readBody());
     return void sendJson(res, r.status, r.body);
   }
+  if (await handleAtelierScripts(state, user, method, path, readBody, (st, obj) => sendJson(res, st, obj))) return;
+  if (handleAtelierLocal(state, user, method, path, (st, obj) => sendJson(res, st, obj))) return;
+  // Guide d'une tâche en cours (core p2/desktop-l2) : 202 {accepted}, 409 no_task sans bulle `task` vivante du fil, 400 bad_guide si vide.
+  const taskGuideMatch = path.match(/^\/v1\/threads\/([^/]+)\/guide$/);
+  if (method === "POST" && taskGuideMatch) {
+    state.requireMember(taskGuideMatch[1]!, user);
+    const text = String(((await readBody()) as { text?: unknown }).text ?? "").trim();
+    if (!text) return void sendJson(res, 400, { error: { code: "bad_guide", message: "consigne vide" } });
+    const live = [...state.bubbles.values()].some((x) => x.kind === "task" && x.thread_id === taskGuideMatch[1] && !x.closed_at);
+    if (!live) return void sendJson(res, 409, { error: { code: "no_task", message: "aucune tâche en cours" } });
+    const n = (taskGuides.get(taskGuideMatch[1]!) ?? 0) + 1;
+    taskGuides.set(taskGuideMatch[1]!, n);
+    if (n > 3) return void sendJson(res, 429, { error: { code: "too_many_guides", message: "3 consignes en attente au plus" } });
+    return void sendJson(res, 202, { accepted: true });
+  }
   const cancelMatch = path.match(/^\/v1\/threads\/([^/]+)\/cancel$/);
   if (method === "POST" && cancelMatch) {
     state.requireMember(cancelMatch[1]!, user);
@@ -780,7 +937,10 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     // Like the core (tenancy): only the threads this user owns or belongs to; the local owner sees them all. Without
     // this filter a local session (owner: local owner) showed up in an account's list and its GET answered 403.
     const mine = (t: { owner?: string; members?: string[] }): boolean => user === LOCAL_OWNER || !user || t.owner === user || (t.members ?? []).includes(user);
-    sendJson(res, 200, state.sortedThreads().filter(mine));
+    // Fils masqués (MOCK_AUTOMATES=1) : exclus par défaut, rendus par ?hidden=1 ; fils d'automates posés à la lecture (id th_auto*).
+    if (process.env.MOCK_AUTOMATES === "1" || req.headers["x-mock-seed-automates"] === "1") state.seedAutomates();
+    const wantHidden = url.searchParams.get("hidden") === "1";
+    sendJson(res, 200, state.sortedThreads().filter(mine).filter((t) => wantHidden || !(t as { hidden?: boolean }).hidden)); // contrat : `?hidden=1` rend les masqués EN PLUS des autres (pas de « hidden=only »)
     return;
   }
   if (method === "POST" && path === "/v1/threads") {
@@ -821,6 +981,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
         rec.thread.members = [...new Set([rec.thread.owner, ...members])];
       }
       if (typeof body.title === "string" && body.title.trim()) rec.thread.title = body.title.trim().slice(0, 120);
+      if (typeof body.hidden === "boolean") (rec.thread as { hidden?: boolean }).hidden = body.hidden;
       rec.thread.updated_at = new Date().toISOString();
       state.publishThread(rec.thread.id);
       return void sendJson(res, 200, rec.thread);
@@ -832,6 +993,18 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     rec.thread.bubble_count = state.openBubblesOf(rec.thread.id).length;
     sendJson(res, 200, { thread: rec.thread, messages, bubbles: bubblesForThread(state, rec.thread.id, false) });
     return;
+  }
+  if (threadMatch && method === "DELETE") {
+    // `hub.delete_thread` du noyau : propriétaire seulement (403), bulles ouvertes fermées, événement `thread.deleted`, `{deleted: id}`.
+    const id = threadMatch[1]!;
+    const rec = state.requireMember(id, user);
+    if (user && user !== LOCAL_OWNER && rec.thread.owner !== user) throw new MockHttpError(403, "seul le propriétaire supprime la session");
+    // Fil « Premiers pas » (épinglé) : le noyau refuse la suppression, 409 `pinned`.
+    if ((rec.thread as { pinned?: boolean }).pinned) return sendJson(res, 409, { error: { code: "pinned", message: "this thread is pinned" } });
+    for (const b of state.openBubblesOf(id)) closeBubble(state, b.id);
+    state.threads.delete(id);
+    state.publish({ type: "thread.deleted", thread_id: id });
+    return void sendJson(res, 200, { deleted: id });
   }
   const threadMsgMatch = path.match(/^\/v1\/threads\/([^/]+)\/messages$/);
   if (method === "POST" && threadMsgMatch) {
@@ -1028,6 +1201,17 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     return;
   }
 
+  // Refus par la session (noyau c000b24a) : sans preuve d'appareil, jamais une approbation ; une carte déjà décidée → 409.
+  const approvalDismissMatch = path.match(/^\/v1\/approvals\/([^/]+)\/dismiss$/);
+  if (method === "POST" && approvalDismissMatch) {
+    const approval = state.approvals.get(approvalDismissMatch[1]!);
+    if (!approval) return void sendJson(res, 404, { error: { message: "approbation inconnue" } });
+    if (approval.status !== "pending") return void sendJson(res, 409, { error: { message: `statut ${approval.status}` } });
+    finalizeDecision(state, approval, "reject", "local", MOCK_USER);
+    settleApprovalBubbles(state, approval);
+    return void sendJson(res, 200, approval);
+  }
+
   const approvalDecisionMatch = path.match(/^\/v1\/approvals\/([^/]+)\/decision$/);
   if (method === "POST" && approvalDecisionMatch) {
     const body = await readJsonBody(req);
@@ -1160,7 +1344,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       const bytes = Buffer.from(m[2]!, "base64");
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       state.images.set(sha256, { bytes, media_type: m[1]! });
-      return [{ sha256, media_type: m[1]!, size: bytes.length }];
+      return [{ sha256, media_type: m[1]!, size: bytes.length, name: "" }]; // `ImageRef.to_dict()` du noyau rend toujours `name`
     });
     // P9 : pièces texte reconnues sur l'appareil (OCR, transcription) — pièces du message de la personne.
     const rawText = (Array.isArray(body.attachments) ? body.attachments : []).filter((a): a is Record<string, unknown> => !!a && typeof a === "object" && (a as { kind?: unknown }).kind === "text");
@@ -1170,7 +1354,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
     const turnAttachments = rawText.map((a) => {
       const id = randomId("att");
       const name = String(a.name ?? "texte").replace(/[\u0000-\u001f]/g, " ").slice(0, 80);
-      state.attachments.set(id, { thread: threadId, id, kind: "text", source: String(a.source), name, text: String(a.text), ...(typeof a.lang === "string" ? { lang: a.lang } : {}), ...(typeof a.pages === "number" ? { pages: a.pages } : {}), ...(typeof a.duration_s === "number" ? { duration_s: a.duration_s } : {}) });
+      state.attachments.set(id, { thread: threadId, id, kind: "text", source: String(a.source), name, chars: String(a.text).length, text: String(a.text), ...(typeof a.lang === "string" ? { lang: a.lang } : {}), ...(typeof a.pages === "number" ? { pages: a.pages } : {}), ...(typeof a.duration_s === "number" ? { duration_s: a.duration_s } : {}) });
       return { id, kind: "text" as const, source: a.source as "device_ocr" | "device_stt" | "device_dictation", name, chars: String(a.text).length };
     });
     // P9b : compteurs du masquage fait sur l'appareil (message et pièces), jamais de valeur.
@@ -1193,6 +1377,16 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
         ...corsHeaders(),
       });
     }
+    // `nokker.thinking` (MOCK_STREAM_EVENTS=1, jetons en direct seulement) : « réfléchit » dès l'envoi, éteint au premier morceau visible.
+    const thinkSignal = stream && liveTokens && streamEventsOn();
+    let thinkOpen = false;
+    const thinkingSignal = (st: "start" | "end"): void => {
+      if (!thinkSignal || res.writableEnded || res.destroyed) return;
+      if (st === "end" && !thinkOpen) return;
+      thinkOpen = st === "start";
+      res.write(thinkingSseLine("chatcmpl-mock-think", Math.floor(Date.now() / 1000), model, st));
+    };
+    thinkingSignal("start");
     if (thinkMs > 0) {
       const pingMs = Math.min(10_000, Math.max(50, Math.round(thinkMs / 3)));
       const ping = stream ? setInterval(() => res.write(": ping\n\n"), pingMs) : undefined;
@@ -1235,6 +1429,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       };
       const onPartial = (text: string): void => {
         if (!liveTokens) return;
+        thinkingSignal("end");
         if (!roleSent) {
           writeChunk({ role: "assistant" }, null);
           roleSent = true;
@@ -1289,11 +1484,14 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       let approval: Approval | undefined;
       if (triggersApproval && !state.pendingApprovalForThread(threadId)) {
         const args = { to: "recipient@example.com", subject: "Approval demo", body: userText };
+        const approvalId = randomId("appr");
         approval = {
-          id: randomId("appr"),
+          id: approvalId,
           thread_id: threadId,
           turn_index: turnIndex,
           channel: "web",
+          // Telegram lié à ce compte : le noyau rend le lien de la Mini App sur cette carte (champ absent sinon).
+          telegram_url: `https://t.me/nokker_mock_bot?startapp=${approvalId}`,
           tool_name: "send_email_bulk",
           arguments: args,
           args_sha256: argsSha256(args),
@@ -1329,6 +1527,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       after?.();
       const endTurn = (): void => {
         // `turn.delta` UNIQUE par tour (réponse complète) juste avant `turn.done` — comme le noyau P1.
+        publishLiveStream(state, threadId, turnId, reply);
         state.publish({ type: "turn.delta", thread_id: threadId, turn_id: turnId, text: reply });
         if (!(stream && state.costBeforeText)) publishTurnCost(state, threadId, turnId, userText, reply); // X2 : le coût part avant `turn.done`
         state.publish({
@@ -1377,6 +1576,7 @@ async function handle(state: MockState, req: IncomingMessage, res: ServerRespons
       if (cancelled && !liveTokens) sseChunk({ content: reply }, null);
       // Découpe la réponse en mots pour exercer un vrai rendu incrémental côté clients (déjà fait pendant le tour : `long`).
       const words = reply.split(" ");
+      thinkingSignal("end");
       for (const w of cancelled || partialSent ? [] : words) {
         if (res.destroyed) break;
         sseChunk({ content: `${w} ` }, null);

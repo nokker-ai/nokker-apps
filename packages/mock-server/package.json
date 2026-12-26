@@ -13,6 +13,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "contract:core": "NOKKER_CONTRACT_REQUIRE_CORE=1 vitest run test/core-contract.test.ts test/core-real-shapes.test.ts",
     "dev": "tsx src/run.ts"
   },
   "dependencies": {

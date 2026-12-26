@@ -85,6 +85,7 @@ describe("connecteurs et Telegram", () => {
     expect(await put({ ...custom, imap_host: "localhost" }, "pw")).toMatchObject({ error: "host_blocked" });
     expect(await put({ ...custom, imap_port: 25 }, "pw")).toMatchObject({ error: "port_not_allowed" });
     expect(await put({ ...custom, imap_host: "down.example" }, "pw")).toMatchObject({ error: "unreachable" });
+    expect(await put({ ...custom, imap_host: "protocol.example" }, "pw")).toMatchObject({ error: "protocol_error" });
     expect((await c.listConnectors()).connectors[0]!.state).toBe("absent");
   });
 

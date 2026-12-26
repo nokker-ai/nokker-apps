@@ -21,7 +21,7 @@ const MOCK = resolve(WEB, "../../packages/mock-server");
 const STEP_MS = Number(process.env.E2E_STEP_MS ?? 30000);
 const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
 const ALLOWED_4XX = [
-  [404, /\/v1\/(guide|speech|account\/models|capabilities|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|payments\/\w+)(\?|$)/],
+  [404, /\/v1\/(first-steps|guide|speech|account\/models|capabilities|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|payments\/\w+)(\?|$)/],
   [401, /\/v1\/local\//],
 ];
 
@@ -105,7 +105,7 @@ async function main() {
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   // En repli (sans salle), le 404 de POST /v1/nina-live/session est ATTENDU : c'est lui qui déclenche le rig 2D.
   const fallback404 = (r) => !live && r.status() === 404 && r.request().method() === "POST" && /\/v1\/nina-live\/session(\?|$)/.test(r.url());
-  page.on("response", (r) => { if (r.status() >= 400 && !/\/v1\/(guide|speech|capabilities)/.test(r.url()) && !fallback404(r)) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(/\?.*$/, "")}`); });
+  page.on("response", (r) => { if (r.status() >= 400 && !/\/v1\/(first-steps|guide|speech|capabilities)/.test(r.url()) && !fallback404(r)) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(/\?.*$/, "")}`); });
   await page.addInitScript(() => { window.__nkLiveDebug = true; });
   const data = [];
   page.on("console", (m) => { if (m.text().startsWith("NKNL")) data.push(m.text()); });

@@ -1,5 +1,6 @@
 /** « Who does what » — pure view model (core docs/WHO-DOES-WHAT.md): grouping, badge, what a row may open. */
 import type { PresenceActivity, PresenceEntry, PresenceStatus, PresenceView } from "@nokker-apps/sdk";
+import { toolLabel } from "../approvals/toolLabel.js";
 import { shellLang, tr } from "../i18n/index.js";
 
 export const GROUPS: Array<{ id: string; statuses: PresenceStatus[] }> = [
@@ -82,7 +83,7 @@ export function activityText(a: PresenceActivity | null): string | null {
     case "turn_paused":
       return tr("turn paused");
     case "approval":
-      return a.tool ? tr("waiting for your approval: {0}", a.tool) : tr("waiting for your approval");
+      return a.tool ? tr("waiting for your approval: {0}", toolLabel(a.tool)) : tr("waiting for your approval");
     case "goal_blocked":
       return tr("goal blocked: {0}", a.text ?? "");
     case "goal_draft":

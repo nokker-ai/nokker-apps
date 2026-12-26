@@ -1,8 +1,11 @@
+import { bubbleRank, inlineStripClass, isPendingApproval } from "../bubbles/rank.js";
+import { isClosedTask } from "@nokker-apps/sdk";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Bubble as BubbleT, TransferMode } from "@nokker-apps/sdk";
 import { bubbleTheme } from "@nokker-apps/brand";
 import { tr } from "../i18n/index.js";
 import { useStore } from "../context.js";
+import { notifyFromOpenThread } from "../notify/model.js";
 import { Icon } from "../icons.js";
 import { bubbleLabel, statusLabel } from "../bubbles/kinds.js";
 import { loadPositions, loadViews, savePositions, saveViews, type BubblePositions, type BubbleViews } from "../viewState.js";
@@ -36,7 +39,7 @@ const LEAVE_MS = 460;
 const FLY_MS = 1000;
 
 /** Bulle d'approbation encore à décider (ni terminée ni échouée). */
-const pendingApproval = (b: BubbleT): boolean => b.kind === "approval" && b.status !== "done" && b.status !== "failed";
+const pendingApproval = (b: BubbleT): boolean => isPendingApproval(b);
 const ENTER_MS = 700;
 
 /**
@@ -238,9 +241,11 @@ export function BubbleLayer({
 
   // Plus récente en haut, notifications d'abord : ce qui vient d'arriver est sous les yeux.
   // Une approbation en attente passe devant tout : on ne doit jamais avoir à chercher la carte qu'il faut décider.
-  const rank = (r: Rendered): string => `${pendingApproval(r.b) ? "2" : r.b.kind === "notify" ? "1" : "0"}${r.b.created_at}`;
+  // Un guide « montre-moi » en cours vient juste derrière : il attend un geste et ne doit pas être poussé hors du plateau court du téléphone par une notification (bubbles/rank.ts).
+  const rank = (r: Rendered): string => bubbleRank(r.b);
   // Une notify émise DEPUIS le fil où l'on est (on vient d'écrire à une autre session) n'apprend rien : masquée.
-  const fromHere = (b: BubbleT): boolean => b.kind === "notify" && b.state.from_thread === current?.id;
+  // Idem pour le fil OUVERT quand c'est le fil d'une machine : la notify de son miroir (`tn_…:lokkal-<m>-<fil>`) y est aussi masquée.
+  const fromHere = (b: BubbleT): boolean => b.kind === "notify" && notifyFromOpenThread(b.state.from_thread, current?.id ?? null, store.currentOrigin);
   const visible = rendered.filter((r) => !views[r.b.id]?.hidden && !fromHere(r.b)).sort((a, b) => rank(b).localeCompare(rank(a)));
 
   // Téléphone : le bandeau se replie en une ligne dès qu'on lit (défilement du chat) ou qu'on écrit, se déplie d'un tap
@@ -295,6 +300,7 @@ export function BubbleLayer({
     if (v !== undefined) return v;
     if (narrow) return !narrowExpanded.has(id);
     const b = bubbles.find((x) => x.id === id);
+    if (b && isClosedTask(b)) return true; // une task fermée reste repliée jusqu'à ce qu'on la déplie
     return !(b?.kind === "notify" || (b && pendingApproval(b)) || recent.has(id));
   };
   const W = layerRef.current?.clientWidth ?? 1400;
@@ -518,7 +524,7 @@ export function BubbleLayer({
         }}
         onToggle={() => setViews((v) => ({ ...v, [b.id]: { ...v[b.id], collapsed: !isCollapsed(b.id) } }))}
         onClose={() => {
-          if (b.shared) setViews((v) => ({ ...v, [b.id]: { ...v[b.id], hidden: true } }));
+          if (b.shared || isClosedTask(b)) setViews((v) => ({ ...v, [b.id]: { ...v[b.id], hidden: true } }));
           else void store.closeBubble(b);
         }}
         onShare={(req) => void store.share(b, req)}
@@ -532,7 +538,9 @@ export function BubbleLayer({
     );
   };
 
-  if (inline && folded && liveCount) {
+  // Une approbation à décider ne se replie jamais (ni au clavier, ni au défilement du chat) : une carte d'accord reste visible.
+  const approvalWaiting = visible.some((r) => !r.leaving && pendingApproval(r.b));
+  if (inline && folded && liveCount && !approvalWaiting) {
     const top = visible.find((r) => !r.leaving)!.b;
     return (
       <section className="bubble-inline folded" aria-label={tr("Session bubbles")}>
@@ -550,7 +558,7 @@ export function BubbleLayer({
     const chips = visible.filter((r) => isCollapsed(r.b.id) && !r.leaving);
     const open = visible.filter((r) => !isCollapsed(r.b.id) || r.leaving);
     return (
-      <section className="bubble-inline" aria-label={tr("Session bubbles")} {...anchor("bubbles")}>
+      <section className={inlineStripClass(open.map((r) => ({ ...r.b, leaving: r.leaving })))} aria-label={tr("Session bubbles")} {...anchor("bubbles")}>
         {chips.length ? (
           <div className="chip-row" aria-label={tr("Collapsed bubbles")}>
             {chips.map(({ b }) => {

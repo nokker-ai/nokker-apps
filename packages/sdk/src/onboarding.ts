@@ -63,13 +63,15 @@ export interface ConnectorCard {
   settings?: Record<string, string | number>;
   connected_at?: string;
   last_ok_at?: string | null;
+  /** `cloud` : posé chez nokker.ai ; `local` : posé dans Lokkal (`card()` du noyau, toujours présent). */
+  locality?: "cloud" | "local";
   /** Présent dans la réponse d'un `PUT`. */
   message?: string;
 }
 
 export interface ConnectorsListing {
   connectors: ConnectorCard[];
-  presets: { mail: string[]; calendar: string[] };
+  presets: { mail: string[]; calendar: string[]; mail_help?: Record<string, { fr: string; en: string }>; mail_regions?: Record<string, string[]>; mail_soon?: string[] };
 }
 
 /** Réglages mail : preset (`gmail`, `icloud`, `infomaniak`, `fastmail`) + `address`, ou `custom` + hôtes/ports. */

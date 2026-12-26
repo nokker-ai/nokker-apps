@@ -4,19 +4,20 @@
  * ET côté `packages/mock-server/src/webauthn.ts` (le `challenge` WebAuthn transporte
  * `SHA-256(challenge_contrat + "." + decision)`, pas le nonce du contrat tel quel).
  *
- * `credential.response.getPublicKey()` (WebAuthn L3, Chrome/Edge/Firefox récents — PAS Safari à ce
- * jour, limite notée dans l'ADR) rend directement la clé publique en SPKI DER : on évite ainsi de
+ * `credential.response.getPublicKey()` (WebAuthn L3 : Chrome/Edge/Firefox récents, Safari et WebKit iOS depuis iOS 16 pour les clés
+ * ES256 — caniuse, MDN ; la limite notée dans l'ADR est dépassée) rend directement la clé publique en SPKI DER : on évite ainsi de
  * parser l'`attestationObject` CBOR à la main, et la clé est dans le MÊME format que celle de la
  * CLI (`apps/cli`), donc vérifiable côté serveur par le même code.
  */
 
 import { tr } from "./i18n/index.js";
+import { publicKeySpkiFromAttestation } from "./webauthnKey.js";
 
 const rpName = (): string => tr("Nokker (provisional name)");
 
 /** base64url SANS padding — forme canonique attendue par le contrat pour `public_key_spki` et les
  * champs WebAuthn (APPROVALS.md §3.1/§3.4). */
-function toB64Url(buf: ArrayBuffer): string {
+function toB64Url(buf: ArrayBuffer | Uint8Array): string {
   return btoa(String.fromCharCode(...new Uint8Array(buf)))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
@@ -60,9 +61,10 @@ export async function registerPasskey(userLabel: string): Promise<PasskeyRegistr
   if (!credential) throw new Error(tr("Passkey enrolment cancelled."));
 
   const response = credential.response as AuthenticatorAttestationResponse & { getPublicKey?: () => ArrayBuffer | null };
-  const spki = response.getPublicKey?.();
+  // `getPublicKey()` : Chrome, Edge, Firefox, Safari / WebKit iOS depuis iOS 16 (ES256). Sinon, la clé se lit dans l'attestationObject.
+  const spki: ArrayBuffer | Uint8Array | null = response.getPublicKey?.() ?? publicKeySpkiFromAttestation(response.attestationObject);
   if (!spki) {
-    throw new Error(tr("This browser does not return the SPKI public key (getPublicKey) — Safari in particular. Use Chrome/Edge/Firefox for this demo, or implement CBOR parsing (see the ADR)."));
+    throw new Error(tr("This browser did not give the public key of the passkey. Update the browser, or use another one."));
   }
   return { publicKeySpkiB64Url: toB64Url(spki), credentialIdB64Url: toB64Url(credential.rawId) };
 }

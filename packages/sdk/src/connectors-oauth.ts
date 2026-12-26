@@ -11,6 +11,8 @@ export interface OAuthStartRequest {
   label?: string;
   /** Ajouter des services à un compte déjà relié (consentement incrémental). */
   oauth_account?: string;
+  /** Liste fermée du noyau : revenir sur l'écran « Premiers pas » (`?return=first_steps` au retour). Autre valeur ignorée. */
+  return?: "first_steps";
 }
 
 export interface OAuthStartResult {

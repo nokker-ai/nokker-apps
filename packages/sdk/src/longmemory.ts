@@ -10,8 +10,9 @@ export interface LongNote {
   title: string;
   text: string;
   audience?: string;
-  created_at: string;
-  updated_at: string;
+  /** Secondes epoch flottantes (le noyau), parfois une chaîne ISO : à lire avec `kernelDate`, jamais `new Date(x)`. */
+  created_at: number | string;
+  updated_at: number | string;
   /** Écrite par la personne qui regarde. */
   mine: boolean;
   household_id?: string;

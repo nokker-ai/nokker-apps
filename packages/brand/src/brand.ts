@@ -25,7 +25,7 @@ export const NOKKER_CONFIG_DIRNAME = "nokker" as const;
 export const NOKKER_KEYCHAIN_SERVICE = "nokker-device-key" as const;
 
 /** User-Agent HTTP envoyé par le SDK (apparaît dans les logs serveur). */
-export const NOKKER_USER_AGENT = `${CLI_NAME}-sdk/0.1` as const;
+export const NOKKER_USER_AGENT = `${CLI_NAME}-sdk/0.1.0` as const;
 
 /** Slogan / sous-titre court, utilisé dans la CLI (bannière `/new`) et le `<title>` web. */
 export const NOKKER_TAGLINE = "l'agente Nina, en ligne de commande comme sur navigateur" as const;

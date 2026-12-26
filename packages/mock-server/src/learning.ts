@@ -17,6 +17,9 @@ interface Learning {
 }
 
 const now = (): string => new Date().toISOString();
+/** Comme le noyau pour la mémoire longue : secondes epoch flottantes. */
+const nowSec = (): number => Date.now() / 1000;
+const agoSec = (h: number): number => Date.now() / 1000 - h * 3600;
 const ago = (h: number): string => new Date(Date.now() - h * 3600_000).toISOString();
 let seq = 0;
 const nid = (p: string): string => `${p}_${(++seq).toString(16).padStart(16, "0")}`;
@@ -46,7 +49,7 @@ function seed(): Learning {
     { id: nid("sg"), rule: "write_file(docs/**)", tool: "write_file", approved: 5, rejected: 0, approval_ids: [], first_at: ago(150), last_at: ago(20) },
   ];
   const long: LongNote[] = [
-    { name: "fact-allergie-noix", scope: "user", kind: "fact", title: "Allergie aux noix", text: "Je suis allergique aux noix : rien avec des noix dans les recettes.", created_at: ago(96), updated_at: ago(96), mine: true },
+    { name: "fact-allergie-noix", scope: "user", kind: "fact", title: "Allergie aux noix", text: "Je suis allergique aux noix : rien avec des noix dans les recettes.", created_at: agoSec(96), updated_at: agoSec(96), mine: true },
   ];
   return { notes, journal, skills, suggestions, long };
 }
@@ -92,7 +95,7 @@ export async function handleLearning(state: MockState, user: string | null, meth
     const name = `${kind}-${title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
     const dup = L.long.find((n) => n.name === name || (n.title === title && n.text === text));
     if (dup) return send(200, { note: dup, duplicate: true }), true;
-    const note: LongNote = { name, scope: "user", kind, title, text, created_at: now(), updated_at: now(), mine: true };
+    const note: LongNote = { name, scope: "user", kind, title, text, created_at: nowSec(), updated_at: nowSec(), mine: true };
     L.long.unshift(note);
     return send(201, { note }), true;
   }

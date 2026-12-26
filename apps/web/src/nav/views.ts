@@ -7,7 +7,20 @@
  */
 import type { IconName } from "../icons.js";
 
-export type ViewId = "chat" | "crew" | "incidents" | "plan" | "team" | "household" | "packs" | "code" | "connectors" | "account" | "machine" | "learning" | "house" | "folder" | "devices";
+/** Incidents et Plan sont « Beta (off by default) » (README) : drapeau de construction `VITE_NOKKER_OPS_BETA=1`. Éteint (défaut),
+ * ni entrée dans le tiroir ni dans la palette, et aucune sonde de leurs routes, même si le noyau les sert. */
+let opsBeta: boolean = import.meta.env?.VITE_NOKKER_OPS_BETA === "1";
+
+export function opsBetaEnabled(): boolean {
+  return opsBeta;
+}
+
+/** Tests only. */
+export function setOpsBetaForTests(on: boolean): void {
+  opsBeta = on;
+}
+
+export type ViewId = "chat" | "crew" | "incidents" | "plan" | "team" | "household" | "packs" | "code" | "connectors" | "account" | "machine" | "learning" | "house" | "folder" | "devices" | "scripts";
 
 export interface NavView {
   id: Exclude<ViewId, "chat">;
@@ -40,6 +53,8 @@ export interface NavFlags {
   folder?: boolean;
   /** ACCORD (appareil Autoriser / Refuser) : `GET /v1/local/accord` répond (drapeau `local.accord.enabled`). Optionnel : éteint si absent. */
   accord?: boolean;
+  /** Atelier (L5) : `GET /v1/local/atelier/scripts` répond ; `attention` : un script est en panne ou à approuver. `null`/absent : vue absente. */
+  atelier?: { count: number; attention: boolean; needs?: number } | null;
 }
 
 export interface NavLabels {
@@ -54,6 +69,8 @@ export interface NavLabels {
   house: string;
   folder?: string;
   devices?: string;
+  scripts?: string;
+  scriptsWaiting?: (n: number, needs: number) => string;
 }
 
 /** Les vues disponibles, dans l'ordre d'affichage (travail d'abord, puis réglages ; « Mon compte » en dernier). */
@@ -63,14 +80,15 @@ export function navViews(f: NavFlags, l: NavLabels): NavView[] {
     { id: "crew", group: "work", label: "Crew", icon: "crew", count: f.agents },
     f.code && { id: "code", group: "work", label: "Code", icon: "code" },
     !!f.folder && { id: "folder", group: "work", label: l.folder ?? "Folder", icon: "folder" },
-    f.liveIncidents !== null && {
+    !!f.atelier && { id: "scripts", group: "work", label: l.scripts ?? "Scripts", icon: "timer", count: f.atelier.count, ...(f.atelier.attention ? { countLabel: l.scriptsWaiting?.(f.atelier.count, f.atelier.needs ?? 1), attention: true } : {}) },
+    opsBeta && f.liveIncidents !== null && {
       id: "incidents",
       group: "work",
       label: "Incidents",
       icon: "alert",
       ...(f.liveIncidents ? { count: f.liveIncidents, countLabel: l.incidents(f.liveIncidents), attention: true } : {}),
     },
-    f.plan && { id: "plan", group: "work", label: "Plan", icon: "plan" },
+    opsBeta && f.plan && { id: "plan", group: "work", label: "Plan", icon: "plan" },
     f.teamInvites !== null && {
       id: "team",
       group: "settings",

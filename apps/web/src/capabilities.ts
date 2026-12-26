@@ -3,7 +3,7 @@
  * après connexion, AVANT que la coque ne soit prête, pour ne plus sonder les routes une à une (404 en série). Un noyau
  * d'avant (404, erreur) ne donne rien : `known()` est faux et chaque écran garde sa sonde d'avant.
  */
-import type { Capabilities, CapabilityName, NokkerClient } from "@nokker-apps/sdk";
+import type { Capabilities, CapabilityName, NokkerClient, ProvenanceState } from "@nokker-apps/sdk";
 
 let caps: Capabilities | null = null;
 
@@ -42,4 +42,10 @@ export function listedCapability(name: CapabilityName): boolean | null {
 /** Le noyau a dit que la fonction est éteinte pour cet appelant : ne pas appeler ses routes. */
 export function off(name: CapabilityName): boolean {
   return capability(name) === false;
+}
+
+/** État de la protection de provenance (Lokkal, noyau 9.48.2) ; `null` : cloud, noyau d'avant, ou capacités non lues : on n'affiche rien. */
+export function provenanceState(): ProvenanceState | null {
+  const p = caps?.provenance;
+  return p && typeof p.enabled === "boolean" && typeof p.strict === "boolean" ? p : null;
 }

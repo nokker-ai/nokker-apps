@@ -18,7 +18,7 @@ const AGENTS: HouseAgent[] = [
   { slug: "courrier", name: "Courrier", role: "Mail and letters of the household", tier: "ship", available: true, may_address: true, default: false, audience: "adults" },
   { slug: "veille", name: "Veille", role: "Cameras and alarms", tier: "ship", available: true, may_address: true, default: false, audience: "all" },
   { slug: "agenda", name: "Agenda", role: "Calendar and reminders", tier: "ship", available: true, may_address: true, default: false, audience: "all" },
-  { slug: "memoire", name: "Mémoire", role: "What the household asked to remember", tier: "ship", available: false, may_address: true, default: false, audience: "all" },
+  { slug: "memoire", name: "Mémoire", role: "What the household asked to remember", tier: "ship", available: false, unavailable_reason: "no_memory", unavailable_hint: { fr: "Pas encore de notes de foyer : ajoute-en dans Foyer › Mémoire du foyer.", en: "No household notes yet: add some in Household › Household memory." }, may_address: true, default: false, audience: "all" },
 ];
 
 interface R {

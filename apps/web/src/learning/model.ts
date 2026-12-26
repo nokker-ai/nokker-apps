@@ -3,6 +3,7 @@
  * Textes : anglais source, français par le catalogue (`i18n/fr-learning.ts`).
  */
 import { NokkerApiError, type JournalEntry } from "@nokker-apps/sdk";
+import { kernelDate } from "../dates.js";
 import { tr } from "../i18n/index.js";
 
 /** Une ligne de « Ce que Nokker a appris » : ce qui s'est passé, sur quoi, et d'où ça vient. */
@@ -59,7 +60,32 @@ export function learningError(e: unknown): string {
 }
 
 /** Date courte lisible (locale de l'interface). */
-export function when(iso: string, lang: "fr" | "en"): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(lang === "fr" ? "fr-CH" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export function when(iso: string | number, lang: "fr" | "en"): string {
+  const d = kernelDate(iso);
+  return !d ? String(iso) : d.toLocaleString(lang === "fr" ? "fr-CH" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/** L'onglet « Mémoire » : capacité éteinte → pas d'onglet (réessayer n'y changerait rien) ; allumée → toujours là, même si la lecture
+ * échoue (le volet le dit et propose de réessayer) ; capacité inconnue (noyau ancien) → seulement si la sonde a répondu. */
+export function memoryTabShown(cap: boolean | null, probeOk: boolean): boolean {
+  return cap === null ? probeOk : cap;
+}
+
+export type MemoryPaneState = "loading" | "unavailable" | "empty" | "list";
+
+/** Ce que montre le volet : lecture en cours, échouée (message + Réessayer), vide (« Rien de retenu… »), ou la liste. */
+export function memoryPaneState(notes: readonly unknown[] | null, loadFailed: boolean): MemoryPaneState {
+  if (loadFailed) return "unavailable";
+  if (notes === null) return "loading";
+  return notes.length === 0 ? "empty" : "list";
+}
+
+export interface MemoryNotices {
+  info: string | null;
+  err: string | null;
+}
+
+/** Ouvrir une confirmation d'effacement (une note ou toutes) efface les messages d'avant (« Noted », erreur) : ils ne parlent plus de ce qu'on va confirmer. */
+export function noticesOnConfirmOpen(_n: MemoryNotices): MemoryNotices {
+  return { info: null, err: null };
 }

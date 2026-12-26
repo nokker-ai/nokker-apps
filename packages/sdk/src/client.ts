@@ -3,6 +3,9 @@
  * injecté (par défaut `globalThis.fetch`, présent sous Node ≥ 18, dans tout navigateur et sous
  * React Native ≥ 0.71) — ça permet aussi de brancher un mock en test sans serveur réel.
  */
+import type { AtelierCode, AtelierScriptAction, AtelierScriptView, TaskCodeSnapshot } from "./atelier.js";
+import { SDK_VERSION } from "./version.js";
+import { BUBBLE_KINDS } from "./bubbles.js";
 import type { FetchLike, RequestInitLike, ResponseLike } from "./events.js";
 import { subscribeEvents, type EventSubscription } from "./events.js";
 import { decodeUtf8Stream, parseJsonData, parseSSEFrames } from "./sse.js";
@@ -30,6 +33,7 @@ import type {
   LocalToolOutcome,
   LocalApprovalResult,
   LocalSession,
+  LocalRegistryState,
   LocalSessionSummary,
   ProjectSkillsStatus,
   SkillsTrustResult,
@@ -39,6 +43,7 @@ import type {
   SessionToken,
   KernelGoal,
   SetKernelGoalRequest,
+  SshSessionView,
 } from "./types.js";
 import type {
   AcceptInvitationRequest,
@@ -116,7 +121,7 @@ import type { DeviceCaps, DeviceError, DeviceItem } from "./device.js";
 import type { EgressHosts } from "./egress.js";
 import type { RedactionMeta, RedactRules } from "./redact.js";
 import type { PhoneInfo, PhoneRegisterRequest, PhoneRegistered, PhoneTaskLog } from "./node.js";
-import type { DeckView, ThreadSearch, LinkApproveResult, LinkDecision, LinkedMachines, LinkPending, RemoteApproval, RemoteDecision, RemoteDecisionProof } from "./link.js";
+import type { DeckView, ThreadSearch, LinkApproveResult, LinkDecision, LinkedMachines, RenamedMachine, LinkPending, RemoteApproval, RemoteDecision, RemoteDecisionProof } from "./link.js";
 import type {
   LocalLinkStart,
   LocalLinkRemoved,
@@ -127,7 +132,7 @@ import type {
   PutLocalModelsRequest,
 } from "./local-setup.js";
 import type { Household, HouseholdApproval, HouseholdAttestation, HouseholdConsentRecord, HouseholdConsentText, HouseholdInvitation, HouseholdMember, HouseholdNote, HouseholdPolicy, HouseholdProfile, HouseholdQuarantined, ReceivedHouseholdInvitation } from "./household.js";
-import type { PatchThreadRequest } from "./bubbles.js";
+import type { PatchThreadRequest, ThreadTier, ThreadTierResult } from "./bubbles.js";
 import type { CodeCredential, CodeSession, CodeSessionClosed, CodeSessionCreate, CodeSessionList, CodeSkillsTrusted, CodeToolName } from "./code-sessions.js";
 import type { PermissionMode } from "./permissions.js";
 import type { SessionModeState } from "./session-mode.js";
@@ -138,6 +143,7 @@ import type { PresenceView } from "./presence.js";
 import type { Persona, PersonaCatalog, PersonaPreviewRequest, PutPersonaRequest, TimedSpeech } from "./persona.js";
 import type { NinaLiveSession, NinaLiveUsage } from "./ninaLive.js";
 import type { GuideAnswer, GuideTurn, GuideView } from "./guide.js";
+import type { FirstStepResult, FirstStepsView } from "./firststeps.js";
 import type { FolderRun, FolderRunCreate, FolderRunSummary } from "./folder.js";
 import type { BudgetInput, BudgetLine, BudgetsView, MandateDetail, MandateVerification, PayCard, PayMethod, LocalPasskey, LocalPasskeyOptions, LocalPasskeyRegistration, OwnCard, OwnCardInput, PayBalance, PayLink, PayLinkPerson, PayMethodProof, PayMethodView, ThreeDSPending } from "./payments.js";
 import type { ConsolidationOpUndo, ConsolidationReport, ConsolidationRun, ConsolidationRunUndo, ConsolidationSettings } from "./consolidation.js";
@@ -147,6 +153,9 @@ import type {
   AgentRunPage,
   PatchAgentRequest,
   Bubble,
+  OfferedFile,
+  MachineFile,
+  MachineUpload,
   CreateAgentRequest,
   KnownUser,
   BubbleActionResult,
@@ -166,6 +175,18 @@ import type {
 import type { BrowserSessionStatus, BrowserSessionView, BrowserTakeover } from "./browser-live.js";
 import type { GlanceHousehold, GlanceHouseholdRead } from "./household-wall.js";
 import type { KioskView } from "./kiosk.js";
+
+/** Le morceau de `XMLHttpRequest` utilisé pour la progression d'un dépôt (le SDK n'embarque pas la bibliothèque DOM). */
+interface MinimalXhr {
+  open(method: string, url: string): void;
+  setRequestHeader(k: string, v: string): void;
+  upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null };
+  onerror: (() => void) | null;
+  onload: (() => void) | null;
+  status: number;
+  responseText: string;
+  send(body: unknown): void;
+}
 
 /** `Retry-After` in seconds when the server sent the numeric form. */
 function retryAfterOf(res: ResponseLike): number | null {
@@ -200,6 +221,13 @@ export class NokkerApiError extends Error {
     return typeof c === "string" ? c : undefined;
   }
 
+  /** 403 `approval_required` (FILE-LOCAL.md §2) : identifiant de la carte de sortie qui attend l'accord sur la machine. */
+  get approvalId(): string | undefined {
+    const e = (this.body as { error?: unknown; approval_id?: unknown } | undefined);
+    const v = (e?.error as { approval_id?: unknown } | undefined)?.approval_id ?? e?.approval_id;
+    return typeof v === "string" ? v : undefined;
+  }
+
   /** 429 `export_limit` : instant ISO où une nouvelle demande sera acceptée. */
   get retryAt(): string | undefined {
     const r = (this.body as { retry_at?: unknown } | undefined)?.retry_at;
@@ -219,12 +247,30 @@ export interface NokkerClientOptions {
   token?: string;
   fetchImpl?: FetchLike;
   userAgent?: string;
+  /** Kinds de bulle que ce client sait afficher (`X-Nokker-Kinds`) ; tous ceux du SDK par défaut. */
+  kinds?: readonly string[];
   /** Surface du client, posée sur les appels de chat (`X-Nokker-Surface`) : le noyau la range dans le bloc [Environnement]
    * du tour (ligne « Canal »). Valeur fixe par client : `web`, `pwa`, `cli`, `vscode`, `acp`. Absente : en-tête omis. */
   surface?: ClientSurface;
+  /** Étiquette d'un client NON HUMAIN (`cli-run` : `nokker -p`, scripts, bancs), posée en `X-Nokker-Client` : le noyau y reconnaît un fil d'automate à la création
+   * (champ `automate` du fil). Absente pour tout client interactif : ses fils sont des conversations humaines. */
+  clientLabel?: string;
   /** Langue de la personne, posée en `Accept-Language` (clients hors navigateur : un navigateur l'envoie déjà) : sans
    * elle le noyau retombe sur le français. Une fonction est relue à chaque appel (la langue peut changer en cours de route). */
   language?: string | (() => string | undefined);
+  /** Langue réellement AFFICHÉE par l'interface, posée en `X-Nokker-Lang` (2 lettres) sur toutes les requêtes : le noyau la prend pour
+   * parler dans la langue de l'écran tant que le compte n'a pas choisi la sienne (`lang_is_default`). Une fonction est relue à chaque appel. */
+  uiLang?: string | (() => string | undefined);
+}
+
+/** Vrai dans un navigateur quand `baseUrl` est une adresse absolue d'une AUTRE origine que la page (hors navigateur : faux). */
+export function isCrossOrigin(baseUrl: string | undefined, here: string | undefined = (globalThis as { location?: { origin?: string } }).location?.origin): boolean {
+  if (!baseUrl || !here || !/^https?:\/\//i.test(baseUrl)) return false;
+  try {
+    return new URL(baseUrl).origin !== here;
+  } catch {
+    return false;
+  }
 }
 
 export type ClientSurface = "web" | "pwa" | "cli" | "vscode" | "acp";
@@ -252,16 +298,27 @@ export class NokkerClient {
   private token: string | undefined;
   private fetchImpl: FetchLike;
   private userAgent: string | undefined;
+  private kinds: readonly string[] | undefined;
   private surface: ClientSurface | undefined;
+  private clientLabel: string | undefined;
+  /** Le client parle à une autre origine que la page (navigateur) : pas d'en-tête personnalisé hors chat (pré-vol CORS). */
+  private crossOrigin = false;
   private language: string | (() => string | undefined) | undefined;
+  private uiLang: string | (() => string | undefined) | undefined;
 
   constructor(opts: NokkerClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.token = opts.token;
     this.fetchImpl = opts.fetchImpl ?? defaultFetch();
-    this.userAgent = opts.userAgent;
+    // Dans un navigateur, « User-Agent » n'est pas un en-tête qu'on pose (Chromium le laisse passer et déclenche une requête de pré-vérification CORS,
+    // Safari l'ignore) : le navigateur envoie le sien. Ailleurs (CLI, VS Code, Node) le SDK se nomme.
+    this.userAgent = opts.userAgent ?? (typeof (globalThis as { window?: unknown }).window === "undefined" ? `nokker-sdk/${SDK_VERSION}` : undefined);
     this.surface = opts.surface;
+    this.clientLabel = opts.clientLabel;
+    this.crossOrigin = isCrossOrigin(opts.baseUrl);
+    this.kinds = opts.kinds;
     this.language = opts.language;
+    this.uiLang = opts.uiLang;
   }
 
   setToken(token: string): void {
@@ -274,7 +331,135 @@ export class NokkerClient {
     if (this.userAgent) h["User-Agent"] = this.userAgent;
     const lang = typeof this.language === "function" ? this.language() : this.language;
     if (lang && !h["Accept-Language"]) h["Accept-Language"] = acceptLanguageOf(lang);
+    // Surface du client (web | pwa | cli | vscode | acp) sur TOUTES les requêtes de MÊME ORIGINE : sans elle le noyau traite
+    // l'appelant comme un script (règle de notification des fins de session). Vers une AUTRE origine (passerelle d'une machine
+    // liée) un en-tête de plus coûte un pré-vol CORS par route : seul le chat la pose (streamChatCompletion), comme avant.
+    if (this.surface && !this.crossOrigin && !h["X-Nokker-Surface"]) h["X-Nokker-Surface"] = this.surface;
+    if (this.clientLabel && !this.crossOrigin && !h["X-Nokker-Client"]) h["X-Nokker-Client"] = this.clientLabel;
+    const ui = typeof this.uiLang === "function" ? this.uiLang() : this.uiLang;
+    const code = (ui ?? "").trim().slice(0, 2).toLowerCase();
+    if (/^[a-z]{2}$/.test(code) && !h["X-Nokker-Lang"]) h["X-Nokker-Lang"] = code;
     return h;
+  }
+
+  /** Les kinds de bulle que ce client sait afficher (`X-Nokker-Kinds`) : sur le flux d'événements et les lectures de fil / de bulles. */
+  private kindsHeader(): Record<string, string> {
+    return { "X-Nokker-Kinds": (this.kinds ?? BUBBLE_KINDS).join(",") };
+  }
+
+  // -- Fichiers proposés (core docs/FILE-OFFER.md §4) ---------------------------------
+
+  /** `GET /v1/files` : les fichiers vivants du compte. */
+  async listFiles(): Promise<OfferedFile[]> {
+    const r = await this.request<{ files: OfferedFile[] } | OfferedFile[]>("/v1/files");
+    return Array.isArray(r) ? r : r.files;
+  }
+
+  /** `GET /v1/files/{id}` AVEC l'en-tête d'auth (une balise `<a download>` ne l'enverrait pas) : le web en fait une URL `blob:`. 404 : pas à toi ; 410 : expiré. */
+  async getFile(id: string): Promise<Blob> {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/files/${encodeURIComponent(id)}`, { headers: this.headers() });
+    if (!res.ok) throw new NokkerApiError(`fichier ${id.slice(0, 8)} → ${res.status}`, res.status, undefined);
+    return await (res as unknown as Response).blob();
+  }
+
+  /** `POST /v1/files/{id}/link` : lien SIGNÉ valable 2 minutes, pour un navigateur qui ne peut pas poser l'en-tête (iOS, `<a download>`). */
+  async fileLink(id: string): Promise<{ url: string; expires_in: number }> {
+    // Le noyau rend `{path, expires_in}` (nokker/files/service.py Files.link) ; `url` absolu reconstruit ici. Lire `url` seul donnait
+    // `undefined` → navigation vers « /undefined » sur iOS (06.12).
+    const r = await this.request<{ path?: string; url?: string; expires_in: number }>(`/v1/files/${encodeURIComponent(id)}/link`, { method: "POST" });
+    const url = this.resolveUrl(r.path ?? r.url);
+    if (!url) throw new NokkerApiError("lien de fichier sans chemin", 502, undefined);
+    return { url, expires_in: r.expires_in };
+  }
+
+  /** `DELETE /v1/files/{id}` : le propriétaire supprime. */
+  async deleteFile(id: string): Promise<void> {
+    await this.request<unknown>(`/v1/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+
+  // -- Fichiers de la machine (FILE-LOCAL.md) : `machineId` null = le noyau de la machine lui-même (même origine, jamais de carte),
+  //    sinon la passerelle de nokker.ai vers la machine `mc_…` (carte de sortie au premier GET). ----------
+
+  private machineFilesBase(machineId: string | null): string {
+    return machineId ? `/v1/link/machines/${encodeURIComponent(machineId)}` : "/v1/local";
+  }
+
+  /** `GET …/files` : les fichiers vivants offerts par la machine. */
+  async listMachineFiles(machineId: string | null): Promise<MachineFile[]> {
+    const r = await this.request<{ files: MachineFile[] } | MachineFile[]>(`${this.machineFilesBase(machineId)}/files`);
+    return Array.isArray(r) ? r : r.files;
+  }
+
+  /** `GET …/files/{id}` avec l'en-tête d'auth. 403 `approval_required` (`approvalId`) : la carte attend l'accord ; 410 `file_changed` / expiré ;
+   * 404 pas à toi ; 502 machine hors ligne. */
+  async getMachineFile(machineId: string | null, id: string): Promise<Blob> {
+    const res = await this.fetchImpl(`${this.baseUrl}${this.machineFilesBase(machineId)}/files/${encodeURIComponent(id)}`, { headers: this.headers() });
+    if (!res.ok) {
+      let body: unknown;
+      try {
+        body = JSON.parse(await readAllText(res));
+      } catch {
+        body = undefined;
+      }
+      throw new NokkerApiError(`fichier ${id.slice(0, 8)} → ${res.status}`, res.status, body);
+    }
+    return await (res as unknown as Response).blob();
+  }
+
+  /** `POST …/files/{id}/link` : lien SIGNÉ de 2 minutes (iOS). Mêmes erreurs que `getMachineFile`. */
+  async machineFileLink(machineId: string | null, id: string): Promise<{ url: string; expires_in: number }> {
+    const r = await this.request<{ path?: string; url?: string; expires_in: number }>(`${this.machineFilesBase(machineId)}/files/${encodeURIComponent(id)}/link`, { method: "POST" });
+    const url = this.resolveUrl(r.path ?? r.url);
+    if (!url) throw new NokkerApiError("lien de fichier sans chemin", 502, undefined);
+    return { url, expires_in: r.expires_in };
+  }
+
+  /** `DELETE …/files/{id}`. */
+  async deleteMachineFile(machineId: string | null, id: string): Promise<void> {
+    await this.request<unknown>(`${this.machineFilesBase(machineId)}/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  /** `POST …/uploads` (multipart, champ `file`, + `thread_id`) : dépose un fichier pour Nina sur la machine. 413 trop gros (`size`), 415 type refusé,
+   * 409 `local_files_quota`, 502 machine hors ligne. `onProgress(0..1)` quand le navigateur sait le dire (XMLHttpRequest). */
+  async uploadMachineFile(machineId: string | null, file: Blob, name: string, threadId?: string, onProgress?: (done: number) => void): Promise<MachineUpload> {
+    const form = new FormData();
+    form.append("file", file, name);
+    if (threadId) form.append("thread_id", threadId);
+    const url = `${this.baseUrl}${this.machineFilesBase(machineId)}/uploads`;
+    const headers = this.headers();
+    delete headers["Content-Type"];
+    const Xhr = (globalThis as { XMLHttpRequest?: new () => MinimalXhr }).XMLHttpRequest;
+    if (Xhr && onProgress) {
+      return await new Promise<MachineUpload>((resolve, reject) => {
+        const x = new Xhr();
+        x.open("POST", url);
+        for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+        x.upload.onprogress = (e: { lengthComputable: boolean; loaded: number; total: number }) => e.lengthComputable && onProgress(e.loaded / e.total);
+        x.onerror = () => reject(new NokkerApiError("envoi interrompu", 0, undefined));
+        x.onload = () => {
+          let body: unknown;
+          try {
+            body = JSON.parse(x.responseText);
+          } catch {
+            body = undefined;
+          }
+          if (x.status >= 200 && x.status < 300) resolve(body as MachineUpload);
+          else reject(new NokkerApiError(`dépôt → ${x.status}`, x.status, body));
+        };
+        x.send(form);
+      });
+    }
+    const res = await this.fetchImpl(url, { method: "POST", headers, body: form as unknown as string });
+    const text = await readAllText(res);
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      body = undefined;
+    }
+    if (!res.ok) throw new NokkerApiError(`dépôt → ${res.status}`, res.status, body);
+    return body as MachineUpload;
   }
 
   private async request<T>(path: string, init: RequestInitLike = {}): Promise<T> {
@@ -307,6 +492,21 @@ export class NokkerClient {
 
   async enrollDevice(req: EnrollDeviceRequest): Promise<Device> {
     return this.request<Device>("/v1/devices", { method: "POST", body: JSON.stringify(req) });
+  }
+
+  /** `POST /v1/devices/{id}/cosign/challenge` (APPROVALS.md §3.1ter, chemin A) : défi de co-signature d'un appareil `pending` du
+   * compte, demandé par la SESSION du compte pour l'appareil FORT qui va signer (`approver_device_id`). 120 s, usage unique. */
+  async cosignChallenge(newDeviceId: string, approverDeviceId: string): Promise<{ challenge: string; nonce: string; exp: number }> {
+    return this.request(`/v1/devices/${encodeURIComponent(newDeviceId)}/cosign/challenge`, {
+      method: "POST",
+      body: JSON.stringify({ approver_device_id: approverDeviceId }),
+    });
+  }
+
+  /** `POST /v1/devices/{id}/cosign` : l'appareil fort signe (WebAuthn UV, `SHA-256(challenge + ".cosign")`) ; l'appareil devient
+   * décideur (`approved_via` = `device:<approbateur>`). 403 `strong_device_required` si l'approbateur n'est pas fort. */
+  async cosignDevice(newDeviceId: string, req: { approver_device_id: string; challenge: string; webauthn: { client_data_json: string; authenticator_data: string; signature: string } }): Promise<Device> {
+    return this.request<Device>(`/v1/devices/${encodeURIComponent(newDeviceId)}/cosign`, { method: "POST", body: JSON.stringify(req) });
   }
 
   /** `POST /v1/devices/{id}/confirm` (APPROVALS.md §3.1) — confirme un appareil `pending` par TOTP
@@ -354,9 +554,16 @@ export class NokkerClient {
 
   /** Sessions ouvertes ET racines où une session peut s'ouvrir (`roots`, noyau 0bb77d3 ; absent avant : `[]`). Le web
    * servi par Lokkal (local ou passerelle) s'en sert pour son « + session de code ». */
-  async listLocalSessionsAndRoots(): Promise<{ sessions: LocalSessionSummary[]; roots: string[] }> {
-    const r = await this.request<LocalSessionSummary[] | { sessions?: LocalSessionSummary[]; roots?: string[] }>("/v1/local/sessions");
-    return Array.isArray(r) ? { sessions: r, roots: [] } : { sessions: r.sessions ?? [], roots: r.roots ?? [] };
+  async listLocalSessionsAndRoots(): Promise<{ sessions: LocalSessionSummary[]; roots: string[]; registry?: LocalRegistryState }> {
+    const r = await this.request<LocalSessionSummary[] | { sessions?: LocalSessionSummary[]; roots?: string[]; registry?: LocalRegistryState }>("/v1/local/sessions");
+    if (Array.isArray(r)) return { sessions: r, roots: [] };
+    return { sessions: r.sessions ?? [], roots: r.roots ?? [], ...(r.registry ? { registry: r.registry } : {}) };
+  }
+
+  /** Rouvre une session de code `to_reopen` : `POST /v1/local/sessions {cwd, thread_id}` avec le `cwd` de l'enregistrement. Le POST fait foi
+   * (il remplace l'enregistrement, les options non envoyées sont effacées : on n'en envoie aucune). */
+  async reopenLocalSession(threadId: string, cwd: string): Promise<LocalSession> {
+    return this.createLocalSession({ cwd, thread_id: threadId });
   }
 
   /** Le noyau répond `{"sessions": [...]}` ; un tableau nu (anciens mocks) est accepté aussi. */
@@ -461,6 +668,42 @@ export class NokkerClient {
     return this.request<CancelResult>(`/v1/threads/${encodeURIComponent(threadId)}/cancel`, { method: "POST" });
   }
 
+  /** `GET /v1/local/atelier/drafts/{id}/code` : le code du brouillon que la carte d'installation fait approuver (texte brut, jeton local). 404 `unknown_draft` : inconnu ou déjà installé. */
+  async getAtelierDraftCode(draftId: string): Promise<AtelierCode> {
+    return this.request<AtelierCode>(`/v1/local/atelier/drafts/${encodeURIComponent(draftId)}/code`);
+  }
+
+  /** `GET /v1/local/atelier/scripts` : les scripts installés (jeton local). 404 `disabled` : Atelier éteint. */
+  async listAtelierScripts(): Promise<AtelierScriptView[]> {
+    return (await this.request<{ scripts: AtelierScriptView[] }>("/v1/local/atelier/scripts")).scripts ?? [];
+  }
+
+  /** `POST /v1/local/atelier/scripts/{id}/pause|resume|remove|rollback` → la vue à jour ; `run` → `{run}` (passage manuel). 409 : état qui ne le permet pas. */
+  async atelierScriptAction(id: string, action: "run"): Promise<{ run: unknown }>;
+  async atelierScriptAction(id: string, action: Exclude<AtelierScriptAction, "run">): Promise<AtelierScriptView>;
+  async atelierScriptAction(id: string, action: AtelierScriptAction): Promise<AtelierScriptView | { run: unknown }> {
+    return this.request(`/v1/local/atelier/scripts/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+  }
+
+  /** `GET /v1/local/atelier/tasks/{task_id}/code` : rattrapage du code d'une tâche de l'Atelier (jeton propriétaire ; 404 `unknown_task`). */
+  async getTaskCode(taskId: string): Promise<TaskCodeSnapshot> {
+    return this.request<TaskCodeSnapshot>(`/v1/local/atelier/tasks/${encodeURIComponent(taskId)}/code`);
+  }
+
+  /** `GET /v1/local/atelier/scripts/{id}/code` : le code installé d'un script (texte brut, jeton local). */
+  async getAtelierScriptCode(scriptId: string): Promise<AtelierCode> {
+    return this.request<AtelierCode>(`/v1/local/atelier/scripts/${encodeURIComponent(scriptId)}/code`);
+  }
+
+  /**
+   * `POST /v1/threads/{id}/guide {text}` (≤ 500 car., une ligne) → 202 `{accepted: true}` : consigne jointe au résultat de la PROCHAINE
+   * action de la tâche en cours (jamais en cours de geste), 3 en attente au plus. 409 `no_task` sans tâche en cours ; 400 `bad_guide`
+   * si vide. Distinct de `GET /v1/guide` (aide produit).
+   */
+  async sendTaskGuide(threadId: string, text: string): Promise<{ accepted: boolean }> {
+    return this.request<{ accepted: boolean }>(`/v1/threads/${encodeURIComponent(threadId)}/guide`, { method: "POST", body: JSON.stringify({ text: text.replace(/\s+/g, " ").trim().slice(0, 500) }) });
+  }
+
   /** `GET /v1/threads/{id}/goal` → objectif courant (ou le dernier), `null` sans objectif. 404 : noyau sans objectifs
    * (`goals_enabled` éteint ou noyau ancien). */
   async getThreadGoal(threadId: string): Promise<KernelGoal | null> {
@@ -484,15 +727,40 @@ export class NokkerClient {
     return this.request<Device[]>("/v1/devices");
   }
 
-  async deleteDevice(id: string): Promise<void> {
-    await this.request<unknown>(`/v1/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+  /** `DELETE /v1/devices/{id}`. Le noyau refuse de retirer le DERNIER appareil qui peut approuver les actions sensibles (409
+   * `last_deciding_device`) sauf avec `confirm: true` (`?confirm=true`). */
+  async deleteDevice(id: string, opts: { confirm?: boolean } = {}): Promise<void> {
+    await this.request<unknown>(`/v1/devices/${encodeURIComponent(id)}${opts.confirm ? "?confirm=true" : ""}`, { method: "DELETE" });
   }
 
   // -- Fils (BUBBLES.md §1) -------------------------------------------------------
 
   /** Fils de l'utilisateur, triés par `updated_at` desc. */
-  async listThreads(): Promise<Thread[]> {
-    return this.request<Thread[]>("/v1/threads");
+  /** `GET /v1/threads/{id}/ssh-session` (docs/SSH-SESSION-CARD.md, relecture) : 200 `{open: false}` ou `{open: true, hosts, until, used, max}` ; 404 = fonction éteinte (comme une route
+   * inconnue) et 401 `jeton local requis` = pas le propriétaire : dans les DEUX cas `null` (ni bouton ni erreur). Toute autre erreur est levée. */
+  async getSshSession(threadId: string): Promise<SshSessionView | null> {
+    try {
+      return await this.request<SshSessionView>(`/v1/threads/${encodeURIComponent(threadId)}/ssh-session`);
+    } catch (e) {
+      if (e instanceof NokkerApiError && (e.status === 404 || e.status === 401)) return null;
+      throw e;
+    }
+  }
+
+  /** `POST /v1/threads/{id}/ssh-session/close` (docs/SSH-SESSION-CARD.md) : le bouton « Fermer » de la fenêtre de diagnostic ssh. 200 `{closed, used}` (`closed: false` : plus de fenêtre) ;
+   * 401 sans propriétaire (jeton local ou relayé du propriétaire seulement) ; route absente (404) quand le drapeau est éteint. */
+  async closeSshSession(threadId: string): Promise<{ closed: boolean; used: number }> {
+    return this.request<{ closed: boolean; used: number }>(`/v1/threads/${encodeURIComponent(threadId)}/ssh-session/close`, { method: "POST", body: "{}" });
+  }
+
+  /** `GET /v1/threads` ; `{hidden: true}` ajoute les fils masqués aux autres (`?hidden=1`, capacité `thread_hidden`) ; exclus par défaut : filtrer sur `thread.hidden`. */
+  async listThreads(opts: { hidden?: boolean } = {}): Promise<Thread[]> {
+    return this.request<Thread[]>(opts.hidden ? "/v1/threads?hidden=1" : "/v1/threads");
+  }
+
+  /** `PATCH /v1/threads/{id} {hidden}` : masque ou affiche à nouveau (capacité `thread_hidden`) ; réversible, rien n'est supprimé. */
+  async setThreadHidden(id: string, hidden: boolean): Promise<Thread> {
+    return this.patchThread(id, { hidden });
   }
 
   async createThread(title: string): Promise<Thread> {
@@ -504,12 +772,17 @@ export class NokkerClient {
     if (opts.before !== undefined) qs.set("before", String(opts.before));
     if (opts.limit !== undefined) qs.set("limit", String(opts.limit));
     const q = qs.toString();
-    return this.request<ThreadView>(`/v1/threads/${encodeURIComponent(id)}${q ? `?${q}` : ""}`);
+    return this.request<ThreadView>(`/v1/threads/${encodeURIComponent(id)}${q ? `?${q}` : ""}`, { headers: this.kindsHeader() });
   }
 
   /** `members` : propriétaire seulement (403), utilisateurs connus seulement (400). */
   async patchThread(id: string, patch: PatchThreadRequest): Promise<Thread> {
     return this.request<Thread>(`/v1/threads/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  }
+
+  /** `PUT /v1/threads/{id}/tier {tier}` (THREAD-TIER.md) : 200 {thread_id, tier_choice, tier_available} ; 400 / 403 / 404 sans `code` (décider sur le statut) ; 409 `tier_unavailable` {message, available} et le choix précédent est conservé ; événement `thread.tier`. */
+  async setThreadTier(id: string, tier: ThreadTier): Promise<ThreadTierResult> {
+    return this.request<ThreadTierResult>(`/v1/threads/${encodeURIComponent(id)}/tier`, { method: "PUT", body: JSON.stringify({ tier }) });
   }
 
   /** Supprime la session (propriétaire seulement, 403 sinon). Ses bulles ouvertes sont fermées ; événement `thread.deleted`. */
@@ -530,7 +803,7 @@ export class NokkerClient {
 
   async listBubbles(threadId: string, opts: { includeClosed?: boolean } = {}): Promise<Bubble[]> {
     const q = opts.includeClosed ? "?include_closed=1" : "";
-    return this.request<Bubble[]>(`/v1/threads/${encodeURIComponent(threadId)}/bubbles${q}`);
+    return this.request<Bubble[]>(`/v1/threads/${encodeURIComponent(threadId)}/bubbles${q}`, { headers: this.kindsHeader() });
   }
 
   async createBubble<K extends BubbleKind>(threadId: string, req: CreateBubbleRequest<K>): Promise<Bubble> {
@@ -556,7 +829,7 @@ export class NokkerClient {
   }
 
   async getBubble(id: string): Promise<Bubble> {
-    return this.request<Bubble>(`/v1/bubbles/${encodeURIComponent(id)}`);
+    return this.request<Bubble>(`/v1/bubbles/${encodeURIComponent(id)}`, { headers: this.kindsHeader() });
   }
 
   /** `if_version` → 409 (`NokkerApiError.status === 409`) si la bulle a bougé entre-temps. */
@@ -1108,7 +1381,7 @@ export class NokkerClient {
   async exchangeSessionCode(code: string, expect?: AccessScope): Promise<SessionExchange> {
     const res = await this.fetchImpl(`${this.baseUrl}/v1/local/session-code/exchange`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(this.userAgent ? { "User-Agent": this.userAgent } : {}) },
+      headers: { "Content-Type": "application/json", ...(this.userAgent ? { "User-Agent": this.userAgent } : {}), ...(this.surface ? { "X-Nokker-Surface": this.surface } : {}) },
       body: JSON.stringify(expect ? { code, expect } : { code }),
     });
     const text = await readAllText(res);
@@ -1437,6 +1710,10 @@ export class NokkerClient {
   }
 
   /** Délie une machine : son jeton est révoqué, la passerelle se ferme (404 : machine inconnue de ce compte). */
+  /** `POST /v1/link/machines/{id}/rename {name}` (GATEWAY.md §4.1) : 400 `name_invalid` / `name_reserved`, 409 `name_taken`, 429 `rate` (5 par jour). */
+  async renameMachine(machineId: string, name: string): Promise<RenamedMachine> {
+    return this.request<RenamedMachine>(`/v1/link/machines/${encodeURIComponent(machineId)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
+  }
   async revokeMachine(machineId: string): Promise<{ revoked: true }> {
     return this.request<{ revoked: true }>(`/v1/link/machines/${encodeURIComponent(machineId)}/revoke`, { method: "POST" });
   }
@@ -1500,6 +1777,10 @@ export class NokkerClient {
   async inviteToHousehold(email: string, profile: HouseholdProfile = "adult", attestation?: HouseholdAttestation, firstName?: string): Promise<HouseholdInvitation> {
     const first = firstName?.trim();
     return this.request<HouseholdInvitation>("/v1/household/invitations", { method: "POST", body: JSON.stringify({ email, profile, ...(attestation ? { attestation } : {}), ...(first ? { first_name: first } : {}) }) });
+  }
+  /** `POST /v1/household/invitations/{id}/resend` (payeur) : renvoie le mail ; 409 `mail_limit` (3 envois au plus), `not_pending`, `mail_unavailable`. */
+  async resendHouseholdInvitation(id: string, lang?: string): Promise<HouseholdInvitation> {
+    return this.request<HouseholdInvitation>(`/v1/household/invitations/${encodeURIComponent(id)}/resend`, { method: "POST", body: JSON.stringify(lang ? { lang } : {}) });
   }
   async revokeHouseholdInvitation(id: string): Promise<{ revoked: true }> {
     return this.request<{ revoked: true }>(`/v1/household/invitations/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -2066,6 +2347,22 @@ export class NokkerClient {
     return this.request<PresenceView>("/v1/presence");
   }
 
+  // -- Premiers pas (`GET /v1/first-steps`, indépendant du Guide) ------------------------------------------------------
+
+  async getFirstSteps(): Promise<FirstStepsView> {
+    return this.request<FirstStepsView>("/v1/first-steps", { headers: this.surface === "pwa" ? { "X-Nokker-Surface": "pwa" } : {} });
+  }
+
+  /** « Déjà fait » sur une étape à confirmer. */
+  async confirmFirstStep(id: string): Promise<FirstStepResult> {
+    return this.request<FirstStepResult>(`/v1/first-steps/${encodeURIComponent(id)}/confirm`, { method: "POST", body: "{}" });
+  }
+
+  /** « Passer » : l'étape ne gêne plus (statut `skipped`). */
+  async skipFirstStep(id: string): Promise<FirstStepResult> {
+    return this.request<FirstStepResult>(`/v1/first-steps/${encodeURIComponent(id)}/skip`, { method: "POST", body: "{}" });
+  }
+
   // -- Le Guide (GUIDE.md): 404 when the flag is off ------------------------------------------------------------------
 
   async getGuide(): Promise<GuideView> {
@@ -2182,6 +2479,12 @@ export class NokkerClient {
     });
   }
 
+  /** `POST /v1/approvals/{id}/dismiss` : REFUS par la session, sans preuve d'appareil (jamais une approbation). Rend la carte
+   * refusée ; 404 inconnue, 409 déjà décidée. */
+  async dismissApproval(approvalId: string): Promise<Approval> {
+    return this.request<Approval>(`/v1/approvals/${encodeURIComponent(approvalId)}/dismiss`, { method: "POST", body: "{}" });
+  }
+
   /** Révoque la décision du relecteur automatique (APPROVALS.md §8). Approbation d'une écriture de fichier : la
    * réponse porte `rollback` (rien n'est restauré ici). `409` : rien à révoquer ou déjà révoquée. */
   async revokeAutoReview(approvalId: string): Promise<Approval> {
@@ -2207,6 +2510,7 @@ export class NokkerClient {
       baseUrl: this.baseUrl,
       token: () => this.token ?? "",
       fetchImpl: this.fetchImpl,
+      headers: this.kindsHeader(),
       ...handlers,
     });
   }
@@ -2217,7 +2521,7 @@ export class NokkerClient {
   async chatCompletion(threadId: string, messages: ChatMessage[], model = "nokker"): Promise<ChatCompletion> {
     return this.request<ChatCompletion>("/v1/chat/completions", {
       method: "POST",
-      headers: { "X-Session-Id": threadId, ...(this.surface ? { "X-Nokker-Surface": this.surface } : {}) },
+      headers: { "X-Session-Id": threadId },
       body: JSON.stringify({ model, messages, stream: false }),
     });
   }
@@ -2240,7 +2544,8 @@ export class NokkerClient {
   ): Promise<void> {
     const extra: Record<string, string> = { "X-Session-Id": threadId };
     if (opts.liveTokens !== false) extra["X-Nokker-Stream-Tokens"] = "1";
-    if (this.surface) extra["X-Nokker-Surface"] = this.surface; // chat seulement : pas de pré-vol CORS sur les autres appels
+    if (this.clientLabel) extra["X-Nokker-Client"] = this.clientLabel; // un fil créé par le chat doit aussi se dire « automate »
+    if (this.surface) extra["X-Nokker-Surface"] = this.surface; // chat : aussi vers une autre origine (la passerelle l'accepte déjà)
     const res = await this.fetchImpl(`${this.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: { ...this.headers(extra), "Content-Type": "application/json" },

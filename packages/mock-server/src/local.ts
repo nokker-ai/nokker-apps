@@ -692,6 +692,25 @@ export function ruleKind(rule: string): SuggestedRuleKind {
   return FILE_TOOLS.includes(tool) ? "file" : "exact";
 }
 
+/** `target` (≤ 200, aplati) et `full_text` (≤ 8 000, lignes gardées) d'une carte locale, comme le noyau (nokker/approvals/target.py) ; le mock ne caviarde rien (ses arguments de test n'ont pas de secret). */
+function textsOf(name: string, args: Record<string, unknown>): { target: string | null; full: string | null; chars: number } {
+  const str = (k: string): string => (typeof args[k] === "string" ? (args[k] as string) : "");
+  const full = name === "terminal" || name === "process_start" ? str("command") : name === "write_file" || name === "patch" ? [str("path"), str("content") || str("diff")].filter(Boolean).join("\n") : "";
+  if (!full) return { target: null, full: null, chars: 0 };
+  const flat = full.replace(/\s*[\r\n]+\s*/g, " ");
+  const first = name === "write_file" || name === "patch" ? str("path") : flat;
+  const target = [...first].length > 200 ? `${[...first].slice(0, 199).join("").trimEnd()}…` : first;
+  return { target, full: [...full].length > 8000 ? [...full].slice(0, 8000).join("") : full, chars: [...full].length };
+}
+
+/** Fichiers LANCÉS par une commande (`bash f.sh`, `python x.py`, `./run`) et le libellé gelé du noyau fadc0a64 (RUNS_FILE_UNSHOWN, fr/en), `{path}` sans troncature (le mock n'a que des chemins courts). */
+function runsFileOf(name: string, args: Record<string, unknown>): Array<{ path: string; content: string; label: string }> {
+  if ((name !== "terminal" && name !== "process_start") || typeof args.command !== "string") return [];
+  const out: string[] = [];
+  for (const m of args.command.matchAll(/(?:^|[;&|]\s*|\s)(?:bash|sh|python3?|node)\s+([^\s;&|]+\.(?:sh|py|js))|(?:^|[;&|]\s*)(\.\/[^\s;&|]+)/g)) out.push((m[1] ?? m[2])!);
+  return out.map((path) => ({ path, content: "unknown", label: `Lance le fichier ${path} : son contenu n'est pas affiché ici. Approuve seulement si tu sais ce qu'il contient.` }));
+}
+
 function newLocalApproval(
   threadId: string,
   turnId: string,
@@ -702,7 +721,12 @@ function newLocalApproval(
   // Carte destructive = « forte-locale » : jamais d'« always » (aucune règle proposée).
   const rules = step.effect === "destructive" ? [] : suggestRules(step.name, step.args);
   const args = redactArgs(step.args);
+  const tx = textsOf(step.name, step.args);
+  const rf = runsFileOf(step.name, step.args);
   return {
+    ...(rf.length ? { runs_file: rf } : {}),
+    ...(tx.full !== null ? { target_chars: tx.chars, target_truncated: tx.target !== null && tx.chars > 200 } : {}),
+    ...(tx.full !== null ? { target: tx.target ?? undefined, full_text: tx.full, full_text_chars: tx.chars } : {}),
     id: randomId("appr"),
     thread_id: threadId,
     turn_index: Number(turnId.slice(turnId.lastIndexOf(":") + 1)) || 0,

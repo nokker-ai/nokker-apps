@@ -13,5 +13,7 @@ import { FR_FOYER } from "./fr-foyer.js";
 import { FR_VOICE } from "./fr-voice.js";
 import { FR_WALLSCREEN } from "./fr-wallscreen.js";
 import { FR_ACCORD } from "./fr-accord.js";
+import { FR_CARD } from "./fr-card.js";
+import { FR_LINK } from "./fr-link.js";
 
-export const FR: Record<string, string> = { ...FR_SHELL, ...FR_COMPONENTS, ...FR_SCREENS, ...FR_LEARNING, ...FR_PAYMENTS, ...FR_FOLDER, ...FR_KNOCK, ...FR_SHOWME, ...FR_GUIDE, ...FR_BROWSER, ...FR_FOYER, ...FR_VOICE, ...FR_WALLSCREEN, ...FR_ACCORD };
+export const FR: Record<string, string> = { ...FR_SHELL, ...FR_COMPONENTS, ...FR_SCREENS, ...FR_LEARNING, ...FR_PAYMENTS, ...FR_FOLDER, ...FR_KNOCK, ...FR_SHOWME, ...FR_GUIDE, ...FR_BROWSER, ...FR_FOYER, ...FR_VOICE, ...FR_WALLSCREEN, ...FR_ACCORD, ...FR_CARD, ...FR_LINK };

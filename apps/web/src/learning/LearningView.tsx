@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import type { ApprovalSuggestions, ImportedMemoryEntry, JournalEntry, LearnedSkill, LearnedSkillDetail, NokkerClient, PendingNote } from "@nokker-apps/sdk";
 import { tr } from "../i18n/index.js";
 import type { Lang } from "../onboarding/i18n.js";
-import { diffRows, journalLine, learningError, when } from "./model.js";
+import { diffRows, journalLine, learningError, memoryTabShown, when } from "./model.js";
 import { Consolidations } from "./Consolidations.js";
 import { capability } from "../capabilities.js";
 import { LongMemoryPane } from "./LongMemory.js";
@@ -44,10 +44,12 @@ export function LearningView({
       live = false;
     };
   }, [client]);
-  // L'écran « Mémoire » n'existe que si le noyau a la fonction allumée (404 sinon : rien à montrer).
+  // L'onglet « Mémoire » : capacité éteinte = pas d'onglet ; allumée = toujours là (le volet dit « indisponible » si la lecture échoue) ;
+  // noyau sans liste de capacités = comme avant, seulement si la sonde répond.
   const [lm, setLm] = useState(false);
   useEffect(() => {
     let live = true;
+    if (capability("long_memory") !== null) return;
     client.getLongMemory().then(
       () => live && setLm(true),
       () => live && setLm(false),
@@ -56,9 +58,10 @@ export function LearningView({
       live = false;
     };
   }, [client]);
+  const memTab = memoryTabShown(capability("long_memory"), lm);
   const tabs: [LearningSection, string][] = [
     ["pending", tr("To approve")],
-    ...(lm ? ([["memory", tr("Memory")]] as [LearningSection, string][]) : []),
+    ...(memTab ? ([["memory", tr("Memory")]] as [LearningSection, string][]) : []),
     ["journal", tr("What Nokker learned")],
     ["skills", tr("Learned skills")],
     ...(cx ? ([["consolidations", tr("Consolidations")]] as [LearningSection, string][]) : []),
@@ -73,7 +76,7 @@ export function LearningView({
         ))}
       </div>
       {section === "pending" ? <Pending client={client} lang={lang} onOpenThread={onOpenThread} onChanged={onChanged} /> : null}
-      {section === "memory" && lm ? <LongMemoryPane client={client} lang={lang} /> : null}
+      {section === "memory" && memTab ? <LongMemoryPane client={client} lang={lang} /> : null}
       {section === "journal" ? <Journal client={client} lang={lang} onOpenThread={onOpenThread} /> : null}
       {section === "skills" ? <Skills client={client} lang={lang} onOpenThread={onOpenThread} /> : null}
       {section === "consolidations" && cx ? <Consolidations client={client} lang={lang} /> : null}

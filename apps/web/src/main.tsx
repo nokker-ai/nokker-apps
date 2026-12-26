@@ -1,7 +1,8 @@
 import React, { Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
-import { captureOAuthReturn, captureVoucher } from "./account/links.js";
+import { captureFirstStepsReturn } from "./firststeps/model.js";
+import { captureHouseholdInvite, captureOAuthReturn, captureVoucher } from "./account/links.js";
 import { approvalIdFromPath } from "./approvals/path.js";
 import { sitesLink } from "./sites/links.js";
 import { uiLang } from "./components/ConnectorsTab.js";
@@ -15,7 +16,9 @@ import { watchHomeMode } from "./platform/homeGuard.js";
 import { watchKeyboard } from "./platform/viewport.js";
 import { installGlow } from "./visual/glow.js";
 import { installGlass } from "./glass/glass.js";
+import { installLite } from "./visual/lite.js";
 import "./glass/glass.css";
+import "./visual/lite.css";
 import { enterPersonal, installPersonalIdleGuard, kioskEnabled, KIOSK_PATH, takeKioskToken } from "./kiosk/mode.js";
 import { redeemSessionCode, takeCodeFromHash } from "./onboarding/sessionCode.js";
 import { onPresentScreen } from "./kiosk/scope.js";
@@ -49,10 +52,14 @@ watchKeyboard();
 // Code d'essai d'une campagne (`?code=` sur le lien d'invitation ou de Mon compte) : gardé jusqu'au Checkout.
 captureVoucher(location.search);
 captureOAuthReturn(location.search);
+captureFirstStepsReturn(location.search);
+captureHouseholdInvite(location.search);
 // index.html ships lang="fr"; the shell may be in English (stored choice or browser language): screen readers follow this.
 document.documentElement.lang = shellLang();
 // Lot V1 « Glow » : un seul interrupteur (VITE_NOKKER_GLOW=0 ou nokker.web.glow = "0" l'éteint).
 installGlow();
+// Sans carte graphique : rendu sobre (animations et flous de fond éteints), AVANT le verre qui le respecte.
+void installLite();
 void installGlass(); // V4 : opt-in (VITE_NOKKER_GLASS=1 / nokker.web.glass), mesuré, repli automatique
 
 // Dans la coque native : les plugins Capacitor d'abord (retour, navigateur système, vibrations), puis l'interface.

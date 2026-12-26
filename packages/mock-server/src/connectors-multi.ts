@@ -92,7 +92,7 @@ export const MOCK_MEMBERS = [
 export const MAIL_PRESETS_MULTI = ["aol", "bluewin", "fastmail", "gmail", "gmx", "hostpoint", "icloud", "infomaniak", "mailbox_org", "posteo", "sunrise", "web_de", "yahoo", "zoho"];
 
 // Textes de nokker/connectors/mail.py (db6ad6f), abrégés aux préréglages les plus courants ; le reste sans aide.
-const MAIL_HELP: Record<string, { fr: string; en: string }> = {
+export const MAIL_HELP: Record<string, { fr: string; en: string }> = {
   gmail: { fr: "Mot de passe d'application : Compte Google → Sécurité → Validation en deux étapes → Mots de passe des applications.", en: "App password: Google Account → Security → 2-Step Verification → App passwords." },
   icloud: { fr: "Mot de passe pour app : account.apple.com → Connexion et sécurité → Mots de passe pour app.", en: "App-specific password: account.apple.com → Sign-In and Security → App-Specific Passwords." },
   bluewin: { fr: "Le mot de passe e-mail dédié à cette adresse, pas ton Swisscom Login ; identifiant = adresse complète.", en: "The dedicated email password for this address, not your Swisscom Login; username = full address." },
@@ -114,7 +114,7 @@ const OAUTH_PRESETS = {
   kinds: ["mail", "calendar", "contacts", "files", "tasks"],
   oauth: [
     { provider: "microsoft", services: ["mail", "calendar", "contacts", "files", "tasks"], enabled: true },
-    { provider: "google", services: ["calendar", "contacts", "tasks"], enabled: true },
+    { provider: "google", services: ["mail", "calendar", "contacts", "tasks"], enabled: true },
     { provider: "google", services: ["files"], enabled: true, separate: true, picker: { developer_key: "mock-picker", app_id: "000000000000" } },
   ],
   contacts: ["carddav", "icloud"],
@@ -265,6 +265,11 @@ async function handleOAuthAuthed(state: MockState, method: string, parts: string
   return false;
 }
 
+/** Premiers pas (mock) : le compte a-t-il déjà un connecteur de cette nature ? Le noyau calcule les étapes sur l'état réel. */
+export function hasMineConnector(state: MockState, kind: Kind): boolean {
+  return (states.get(state)?.mine ?? []).some((c) => c.kind === kind);
+}
+
 export function connectorsMultiOn(): boolean {
   return process.env.MOCK_CONNECTORS_MULTI === "1";
 }
@@ -310,7 +315,8 @@ const memberMinor = (id: string): boolean => member(id)?.minor ?? false;
 
 function card(c: Conn, s?: MultiState): Record<string, unknown> {
   const oa = c.oauth ? s?.oauth.find((a) => a.id === c.oauth) : undefined;
-  const auth = connectorsOAuthOn() ? { auth: oa ? "oauth" : "password", ...(oa ? { provider: oa.provider, oauth_account: { id: oa.id, email: oa.email, state: oa.state, connectors: s!.mine.filter((x) => x.oauth === oa.id).length } } : {}) } : {};
+  // `_auth_view` du noyau : `auth` toujours présent (`password` sans compte OAuth), OAuth monté ou non.
+  const auth = { auth: oa ? "oauth" : "password", ...(oa ? { provider: oa.provider, oauth_account: { id: oa.id, email: oa.email, state: oa.state, connectors: s!.mine.filter((x) => x.oauth === oa.id).length, ...(oa.state === "reconnect" && oa.provider === "google" ? { message: "Google demande de relier ton compte chaque semaine pendant la bêta." } : {}) } } : {}) };
   return {
     ...auth,
     id: c.id, kind: c.kind, label: c.label, default: c.default, state: oa?.state === "reconnect" ? "reconnect" : c.last_ok_at ? "ok" : "unverified", settings: c.settings,
@@ -325,7 +331,7 @@ function card(c: Conn, s?: MultiState): Record<string, unknown> {
 }
 
 function sharedCard(s: Shared): Record<string, unknown> {
-  return { id: s.id, kind: s.kind, label: s.label, default: false, state: s.state, ...(s.address ? { settings: { address: s.address } } : {}), last_ok_at: s.last_ok_at, connected_at: s.connected_at, granted_at: s.granted_at, locality: "cloud", access: s.access, owner: s.owner };
+  return { auth: "password", id: s.id, kind: s.kind, label: s.label, default: false, state: s.state, ...(s.address ? { settings: { address: s.address } } : {}), last_ok_at: s.last_ok_at, connected_at: s.connected_at, granted_at: s.granted_at, locality: "cloud", access: s.access, owner: s.owner };
 }
 
 function listing(state: MockState): Record<string, unknown> {
@@ -362,7 +368,8 @@ function refuse(kind: Kind, s: Record<string, unknown>, secret: string): [number
   }
   const host = String(s.imap_host ?? (typeof s.url === "string" ? s.url.replace(/^https?:\/\//, "").split("/")[0] : ""));
   if (/^(localhost|127\.|10\.|192\.168\.)/.test(host)) return [400, "host_blocked"];
-  if (host.includes("down.example")) return [502, "unreachable"];
+  if (host.includes("down.example")) return [424, "unreachable"];
+  if (host.includes("protocol.example")) return [424, "protocol_error"];
   if (secret === "bad" || secret === "mauvais") return [422, "auth_failed"];
   return null;
 }
@@ -482,7 +489,7 @@ export async function handleConnectorsMulti(state: MockState, method: string, pa
     const now = new Date().toISOString();
     const c: Conn = { id: newId(kind), kind, label, default: !s.mine.some((x) => x.kind === kind), settings: publicSettings(kind, settings), connected_at: now, last_ok_at: now, grants: [] };
     s.mine.push(c);
-    return send(201, card(c, s)), true;
+    return send(201, { ...card(c, s), message: c.kind === "mail" ? "IMAP et SMTP ok" : "ok" }), true; // `Connectors.add` : carte + `message` du test
   }
 
   const id = parts[0]!;

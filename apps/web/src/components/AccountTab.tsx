@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { NokkerApiError, type AccountExport, type AccountInfo, type AccountUsage, type BillingStatus, type Device, type NokkerClient, type VoucherCheck } from "@nokker-apps/sdk";
 import { deleteOutcome, exportIssue, fmtSize, fmtWhen, signOutDevice, suspendedError, type ExportIssue } from "../account/lifecycle.js";
 import { forgetDevice, readStoredDeviceKey } from "../auth.js";
+import { cosignWithThisDevice, enrollStrongDevice, strongDeviceName, syncStrongDevice, type StrongDevice } from "../devices/strong.js";
 import { RemoteAccountCard } from "../account/RemoteAccountCard.js";
 import { normLang } from "../onboarding/i18n.js";
 import { writeJson } from "../viewState.js";
@@ -21,7 +22,8 @@ import { purchasesAllowed } from "../platform/native.js";
 import { ZonesCard } from "./ZonesCard.js";
 import { DeviceCard } from "./DeviceCard.js";
 import { PhoneNodeCard } from "./PhoneNodeCard.js";
-import { off as offCap } from "../capabilities.js";
+import { capability, off as offCap } from "../capabilities.js";
+import { MACHINES_PATH, deviceRemovalKey, splitAtLabel, type DeviceRemovalPhase } from "../account/deviceRemoval.js";
 
 const fmtDate = (lang: Lang, iso: string): string => {
   const d = new Date(iso);
@@ -182,6 +184,9 @@ function ProfileCard({ client, lang, info, canSetLang }: { client: NokkerClient;
  * navigateur). `PATCH /v1/account {lang}` puis l'interface se recharge dans la langue choisie. DE/IT : ajoutés ici
  * quand leurs catalogues existent. */
 export const UI_LANG_CHOICES: ReadonlyArray<"fr" | "en"> = ["fr", "en"];
+/** Langues du COMPTE (notifications Telegram, e-mails, réponses) : le noyau en connaît quatre ; DE/IT ne changent pas l'interface
+ * (pas encore de catalogue complet), la note sous le sélecteur le dit. */
+export const ACCOUNT_LANG_CHOICES: ReadonlyArray<"fr" | "en" | "de" | "it"> = ["fr", "en", "de", "it"];
 
 function LangRow({ client, lang, info }: { client: NokkerClient; lang: Lang; info: AccountInfo }): React.ReactElement {
   const other = info.lang === "de" || info.lang === "it" ? info.lang : null; // posée ailleurs : le web n'a pas encore ce catalogue, on dit la vérité
@@ -193,7 +198,7 @@ function LangRow({ client, lang, info }: { client: NokkerClient; lang: Lang; inf
     setBusy(true);
     setNote(null);
     try {
-      const r = await client.setAccountLang(value === "auto" ? null : (value as "fr" | "en"));
+      const r = await client.setAccountLang(value === "auto" ? null : (value as "fr" | "en" | "de" | "it"));
       writeJson("lang", value === "auto" ? "" : normLang(r.lang)); // la mémoire du navigateur suit le compte
       window.location.reload();
     } catch (e) {
@@ -205,11 +210,11 @@ function LangRow({ client, lang, info }: { client: NokkerClient; lang: Lang; inf
     <dd data-account-lang>
       <select aria-label={t(lang, "accLangPick")} value={current} disabled={busy} onChange={(e) => void change(e.target.value)}>
         <option value="auto">{t(lang, "accLangAuto")}</option>
-        {UI_LANG_CHOICES.map((l) => (
-          <option key={l} value={l}>{t(lang, l === "fr" ? "accLangNameFr" : "accLangNameEn")}</option>
+        {ACCOUNT_LANG_CHOICES.map((l) => (
+          <option key={l} value={l}>{t(lang, l === "fr" ? "accLangNameFr" : l === "en" ? "accLangNameEn" : l === "de" ? "accLangNameDe" : "accLangNameIt")}</option>
         ))}
-        {other ? <option value={other} disabled>{t(lang, other === "de" ? "accLangNameDe" : "accLangNameIt")}</option> : null}
       </select>
+      {current === "de" || current === "it" ? <p className="ob-note" data-account-lang-note>{t(lang, "accLangUiNote")}</p> : null}
       {note ? <p className="ob-error" role="alert">{t(lang, note)}</p> : null}
     </dd>
   );
@@ -309,6 +314,39 @@ function UsageCard({ lang, usage }: { lang: Lang; usage: AccountUsage }): React.
   );
 }
 
+/** Mes machines : l'adresse <nom>.nokker.app de chaque machine liée, son état, son nom (page /machines). */
+function MachinesCard({ lang }: { lang: Lang }): React.ReactElement {
+  return (
+    <section className="ob-conn" aria-labelledby="acc-machines" data-account-machines>
+      <h3 id="acc-machines">{t(lang, "accMachines")}</h3>
+      <p className="ob-note">{t(lang, "accMachinesBody")}</p>
+      <a className="ob-btn" href="/machines">{t(lang, "accMachinesOpen")}</a>
+    </section>
+  );
+}
+
+/** Phrase gelée sur ce que coupe la suppression d'un appareil, « Mes machines » en vrai lien ; rien si le noyau ne publie pas la capacité. */
+function DeviceRemovalNote({ lang, phase }: { lang: Lang; phase: DeviceRemovalPhase }): React.ReactElement | null {
+  const key = deviceRemovalKey(capability("device_removal_cuts_sessions"), phase);
+  if (!key) return null;
+  const parts = splitAtLabel(t(lang, key), t(lang, "mcTitle"));
+  return (
+    <p className="ob-note" role={phase === "after" ? "status" : undefined} data-device-removal={phase}>
+      {parts ? (
+        <>
+          {parts.before}
+          <a href={MACHINES_PATH} data-machines-link>
+            {parts.label}
+          </a>
+          {parts.after}
+        </>
+      ) : (
+        t(lang, key)
+      )}
+    </p>
+  );
+}
+
 function DevicesCard({ client, lang }: { client: NokkerClient; lang: Lang }): React.ReactElement {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -325,22 +363,81 @@ function DevicesCard({ client, lang }: { client: NokkerClient; lang: Lang }): Re
       live = false;
     };
   }, []);
+  // Passkey de CE navigateur (appareil fort, APPROVALS.md §3.1ter) : absente, en attente de co-signature, ou approuvée.
+  const [strong, setStrong] = useState<StrongDevice | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [done, setDone] = useState<Key | null>(null);
   const load = useCallback(() => {
-    client.listDevices().then(setDevices, setErr);
-  }, [client]);
-  useEffect(load, [load]);
-  const ordered = [...(devices ?? [])].sort((a, b) => Number(b.id === thisId) - Number(a.id === thisId));
-  const revoke = (id: string): void => {
-    setErr(null);
-    client.deleteDevice(id).then(() => {
-      setConfirm(null);
-      load();
+    client.listDevices().then((l) => {
+      setDevices(l);
+      setStrong(syncStrongDevice(l));
     }, setErr);
+  }, [client]);
+  // Lien /account#acc-devices (carte qui demande un appareil de confiance) : la liste arrive, on y va.
+  const [devicesHashDone, setDevicesHashDone] = useState(false);
+  useEffect(() => {
+    if (devicesHashDone || !devices || location.hash !== "#acc-devices") return;
+    setDevicesHashDone(true);
+    document.getElementById("acc-devices")?.scrollIntoView?.({ block: "start" });
+  }, [devices, devicesHashDone]);
+  useEffect(load, [load]);
+  // En attente de confirmation par un autre appareil : on relit la liste toutes les 4 s jusqu'à l'approbation. Un appareil fort
+  // (passkey approuvée) la relit toutes les 8 s tant que la carte est affichée : un nouvel appareil à confirmer y apparaît seul.
+  const waiting = !!strong && !strong.approved;
+  const every = waiting ? 4000 : strong?.approved ? 8000 : 0;
+  useEffect(() => {
+    if (!every) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, every);
+    return () => clearInterval(id);
+  }, [every, load]);
+  const addStrong = (): void => {
+    setErr(null);
+    setDone(null);
+    setBusy("enroll");
+    enrollStrongDevice(client, strongDeviceName()).then(load, setErr).finally(() => setBusy(null));
+  };
+  const cosign = (d: Device): void => {
+    if (!strong?.approved) return;
+    setErr(null);
+    setDone(null);
+    setBusy(d.id);
+    cosignWithThisDevice(client, d, strong)
+      .then(() => {
+        setDone("accStrongConfirmed");
+        load();
+      }, setErr)
+      .finally(() => setBusy(null));
+  };
+  const canPasskey = typeof window !== "undefined" && !!window.PublicKeyCredential;
+  const ordered = [...(devices ?? [])].sort((a, b) => Number(b.id === thisId) - Number(a.id === thisId));
+  // Le dernier appareil qui peut approuver : le noyau refuse (409 last_deciding_device) sauf confirmation explicite ; l'écran
+  // dit ce que ça coûte et redemande avant de retirer quand même.
+  const [lastDeciding, setLastDeciding] = useState<string | null>(null);
+  const [removed, setRemoved] = useState(false);
+  const revoke = (id: string, confirmLast = false): void => {
+    setErr(null);
+    client.deleteDevice(id, confirmLast ? { confirm: true } : {}).then(
+      () => {
+        setConfirm(null);
+        setLastDeciding(null);
+        setRemoved(true);
+        load();
+      },
+      (e) => {
+        if (errorCode(e) === "last_deciding_device") {
+          setConfirm(null);
+          setLastDeciding(id);
+        } else setErr(e);
+      },
+    );
   };
   return (
     <section className="ob-conn" aria-labelledby="acc-devices">
       <h3 id="acc-devices">{t(lang, "accDevices")}</h3>
       <Fail lang={lang} err={err} />
+      {removed ? <DeviceRemovalNote lang={lang} phase="after" /> : null}
       {devices && devices.length === 0 ? <p className="ob-muted">{t(lang, "accDevicesNone")}</p> : null}
       <ul className="acc-list">
         {ordered.map((d) => (
@@ -350,12 +447,31 @@ function DevicesCard({ client, lang }: { client: NokkerClient; lang: Lang }): Re
               {d.id === thisId ? <span className="chip acc-this-device">{t(lang, "accDeviceThis")}</span> : null}
               <div className="ob-note">
                 {t(lang, "accDeviceCode", { code: d.code })} · {t(lang, "accDeviceSince", { date: fmtDate(lang, d.created_at) })}
+                {d.status === "pending" ? <> · <span data-device-pending>{t(lang, "accDevicePending")}</span></> : null}
               </div>
             </div>
-            {confirm === d.id ? (
-              <button type="button" className="ob-btn danger" onClick={() => revoke(d.id)}>
-                {t(lang, "revokeConfirm")}
+            {d.status === "pending" && d.id !== thisId && d.id !== strong?.deviceId && strong?.approved ? (
+              <button type="button" className="ob-btn primary" disabled={busy !== null} data-cosign={d.id} onClick={() => cosign(d)}>
+                {t(lang, "accStrongConfirm")}
               </button>
+            ) : null}
+            {lastDeciding === d.id ? (
+              <div className="acc-last-device" role="alert" data-last-deciding>
+                <p className="ob-note">{t(lang, "accLastDevice")}</p>
+                <button type="button" className="ob-btn danger" data-revoke-anyway onClick={() => revoke(d.id, true)}>
+                  {t(lang, "accLastDeviceGo")}
+                </button>{" "}
+                <button type="button" className="ob-btn" onClick={() => setLastDeciding(null)}>
+                  {t(lang, "cancel")}
+                </button>
+              </div>
+            ) : confirm === d.id ? (
+              <>
+                <DeviceRemovalNote lang={lang} phase="before" />
+                <button type="button" className="ob-btn danger" onClick={() => revoke(d.id)}>
+                  {t(lang, "revokeConfirm")}
+                </button>
+              </>
             ) : (
               <button type="button" className="ob-btn" onClick={() => setConfirm(d.id)}>
                 {t(lang, "revoke")}
@@ -364,6 +480,25 @@ function DevicesCard({ client, lang }: { client: NokkerClient; lang: Lang }): Re
           </li>
         ))}
       </ul>
+      <div data-strong-device>
+        {done ? <p className="ob-note" role="status">{t(lang, done)}</p> : null}
+        {strong?.approved ? (
+          <p className="ob-note" data-strong-state="approved">{t(lang, "accStrongDone")}</p>
+        ) : strong ? (
+          <p className="ob-note" role="status" data-strong-state="pending">
+            {t(lang, "accStrongPending", { code: devices?.find((d) => d.id === strong.deviceId)?.code ?? "" })}
+          </p>
+        ) : canPasskey ? (
+          <>
+            <p className="ob-note">{t(lang, "accStrongIntro")}</p>
+            <button type="button" className="ob-btn" disabled={busy !== null} data-strong-add onClick={addStrong}>
+              {t(lang, "accStrongAdd")}
+            </button>
+          </>
+        ) : (
+          <p className="ob-note">{t(lang, "accStrongNoWebauthn")}</p>
+        )}
+      </div>
     </section>
   );
 }
@@ -798,6 +933,7 @@ export function AccountTab({
   signDecision = null,
   billingReturn = null,
   canSetLang = false,
+  noAccount = false,
 }: {
   client: NokkerClient;
   lang: Lang;
@@ -811,6 +947,8 @@ export function AccountTab({
   billingReturn?: BillingReturn | null;
   /** Le noyau écrit la langue du compte (`PATCH /v1/account {lang}`) : cloud seulement ; un Lokkal garde celle de l'installation. */
   canSetLang?: boolean;
+  /** Mode machine (Lokkal local) ou passerelle : pas de compte nokker.ai ici, on n'appelle ni /v1/account* ni /v1/billing*. */
+  noAccount?: boolean;
 }): React.ReactElement {
   const [info, setInfo] = useState<AccountInfo | null>(null);
   const [usage, setUsage] = useState<AccountUsage | null>(null);
@@ -822,13 +960,14 @@ export function AccountTab({
   const granted = useCallback(() => (onGone ? onGone() : setDeleting(true)), [onGone]);
   // Lokkal : le propriétaire local n'est pas un compte nokker.ai (`capabilities.account` faux) : /v1/account, /usage, /connectors
   // répondent 403. On ne les appelle pas ; une carte renvoie vers nokker.ai, le reste (appareils, lunettes…) reste.
-  const remote = offCap("account");
+  const remote = noAccount === true || offCap("account");
 
   useEffect(() => {
     if (remote) return;
     let live = true;
     const fail = (e: unknown): void => {
       if (!live) return;
+      if (errorCode(e) === "account_required") return; // pas de compte ici : ce n'est pas une erreur à montrer
       setLoadErr(e);
     };
     client.getAccount().then((a) => live && setInfo(a), fail);
@@ -851,7 +990,7 @@ export function AccountTab({
             {t(lang, billingReturn === "success" ? "accBillingSuccess" : "accBillingCancel")}
           </p>
         ) : null}
-        {remote ? <RemoteAccountCard lang={lang} /> : null}
+        {remote ? <RemoteAccountCard lang={lang} client={client} /> : null}
         {info ? <ProfileCard client={client} lang={lang} info={info} canSetLang={canSetLang} /> : null}
         {/* Zones du membre : dans l'app native seulement (LOKKAL-PHONE §4.2) */}
         <ZonesCard client={client} />
@@ -859,9 +998,10 @@ export function AccountTab({
         <PhoneNodeCard client={client} />
         {info?.consents ? <ConsentCard client={client} lang={lang} initial={info.consents.training} locked={info.consents.training_locked === "minor"} /> : null}
         {billing ? <SubscriptionCard client={client} lang={lang} billing={billing} /> : null}
-        <ModelsCard client={client} lang={lang} />
+        {remote ? null : <ModelsCard client={client} lang={lang} />}
         {usage ? <UsageCard lang={lang} usage={usage} /> : null}
         <DevicesCard client={client} lang={lang} />
+        <MachinesCard lang={lang} />
         <GlassesCard client={client} />
         <BudgetsCard client={client} />
         <PayMethodCard client={client} signDecision={signDecision} />

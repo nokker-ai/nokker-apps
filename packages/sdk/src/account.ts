@@ -25,8 +25,17 @@ export interface AccountInfo {
   terms_current?: { version: string; lang: string };
   /** Vrai : la dernière version acceptée n'est plus le texte courant (conditions modifiées) → écran de réacceptation. */
   terms_outdated?: boolean;
+  /** Ce qui change, seulement si `terms_outdated` (noyau p2/integ-terms-changes) : absent ou vide → écran bloquant. */
+  terms_changes?: TermsChange[];
   /** Consentement d'usage des conversations pour améliorer les modèles (facultatif, révocable). */
   consents: { training: boolean; /** X23 : profil mineur, le consentement d'entraînement est verrouillé à non. */ training_locked?: "minor" };
+}
+
+/** Une modification des conditions : date, § touchés (« 5 » ou liste) et résumé en une phrase. */
+export interface TermsChange {
+  date: string;
+  sections: string | string[];
+  summary: string;
 }
 
 /** `GET /v1/terms?lang=` (public) : texte courant ; `version` = SHA-256 des octets de `text`. */
@@ -69,6 +78,9 @@ export interface AccountUsage {
   household?: {
     id: string;
     mode: "soft" | "hard";
+    /** Palier du foyer (`member_usage` du noyau) : `active` ou `suspended`, et son nom. */
+    state?: string;
+    plan?: string | null;
     today: { used: number; cap: number | null; resets_at: string };
     week: { used: number; cap: number | null; resets_at: string };
     member: { today: number; cap: number | null; source: "default" | "custom" | "none" };

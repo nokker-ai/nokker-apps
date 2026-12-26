@@ -18,8 +18,9 @@ import { NinaPresenter } from "./NinaPresenter.js";
 import { presenterEnabled, presenterView, type PresenterView } from "./presenter.js";
 import { shellLang, tr } from "../i18n/index.js";
 import "./browser.css";
+import { isLite } from "../visual/liteState.js";
 
-const reduceMotion = (): boolean => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+const reduceMotion = (): boolean => isLite() || (typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
 export function browserStatusLabel(s: BrowserBubbleState["state"]): string {
   return s === "handoff" ? tr("your turn") : s === "ended" ? tr("finished") : tr("live now");

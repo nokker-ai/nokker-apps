@@ -24,7 +24,7 @@ const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
 const EMAIL = "alice@example.com";
 const CODE = "123456";
 const ALLOWED_4XX = [
-  [404, /\/v1\/(guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites|connectors\/oauth[^?]*)(\?|$)/],
+  [404, /\/v1\/(first-steps|guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|local\/atelier\/scripts|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites|connectors\/oauth[^?]*)(\?|$)/],
   [401, /\/v1\/local\//],
 ];
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: "light", locale: "fr-CH" };
@@ -166,10 +166,10 @@ for (const [dev, opts] of [["desktop-light-fr", { viewport: { width: 1280, heigh
     await page.waitForTimeout(500); // fin de la glissade du tiroir au téléphone
     await shot(page, `unified-${dev}`);
     // Filtre : atelier seulement.
-    await page.locator(".origin-chip", { hasText: /^atelier$/ }).click();
+    await page.locator(".origin-select").selectOption({ label: "atelier" });
     const origins = await page.locator("#nk-drawer .session-row").evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("data-origin") ?? "cloud"))]);
     if (origins.length !== 1 || !origins[0].startsWith("mc_")) throw new StepError(`filtre atelier : ${origins.join(", ")}`);
-    await page.locator(".origin-chip").first().click();
+    await page.locator(".origin-select").selectOption("all");
     // Recherche fusionnée : « Infra » existe dans le cloud ET sur atelier (même jeu de démo).
     await page.fill(".origin-search", "Infra");
     await page.waitForSelector("[data-search-results] .search-hit", { timeout: STEP_MS });

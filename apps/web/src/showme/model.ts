@@ -3,9 +3,9 @@
  * default: off, no `data-show-me` anchor is written, no overlay is mounted and a `pointer` bubble renders as an unknown
  * kind — the app is the same as before.
  */
-import type { Bubble, PointerState } from "@nokker-apps/sdk";
+import { localized, type Bubble, type PointerState } from "@nokker-apps/sdk";
 import { approvalTitle } from "../approvals/title.js";
-import { tr } from "../i18n/index.js";
+import { shellLang, tr } from "../i18n/index.js";
 
 let flag: boolean = import.meta.env?.VITE_NOKKER_SHOW_ME === "1";
 
@@ -96,6 +96,7 @@ export function findAnchor<T extends AnchorEl>(els: T[], ui: string): { el: T; v
  * title is French data for the model's turn); any other bubble keeps its own. Off: every bubble keeps its own. */
 export function displayTitle(b: Bubble): string {
   if (b.kind === "approval") return approvalTitle(b); // the kernel titles it with the raw tool name
+  if (b.kind === "task") return localized(shellLang(), b.title, (b.state as { title_en?: string } | undefined)?.title_en); // titre par défaut : version anglaise du noyau
   if (b.kind !== "pointer" || !flag) return b.title;
   return stepLabel(b.state ?? { step: null, steps: null }) || tr("Show me");
 }

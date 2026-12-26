@@ -21,6 +21,13 @@ import type {
 import type { MockState } from "./state.js";
 
 type Send = (status: number, payload: unknown) => void;
+/** Essais d'envoi du mail d'invitation par invitation (le premier compte) ; une adresse « bounce » échoue, comme un hôte injoignable. */
+const mailCount = new WeakMap<object, number>();
+function mailAttempt(email: string): NonNullable<HouseholdInvitation["mail"]> {
+  const at = new Date().toISOString();
+  return /bounce/i.test(email) ? { state: "failed", at, error: "send_failed" } : { state: "sent", at, error: "" };
+}
+
 export type HouseholdMode = "off" | "payer" | "member" | "minor" | "none";
 
 const EMAIL = (u: string): string => `${u}@example.com`;
@@ -151,6 +158,7 @@ function seed(mode: HouseholdMode): H {
       created_at: iso(2 * 3600_000),
       expires_at: isoIn(14 * DAY),
       decided_at: null,
+      mail: { state: "sent", at: new Date(Date.now() - 2 * 3600_000).toISOString(), error: "" },
     });
     h.approvals.push({
       member: { account_id: "lea", email: EMAIL("lea"), profile: "teen" },
@@ -250,9 +258,12 @@ export function householdUsage(state: MockState, user: string): Record<string, u
   const me = h.members.get(user);
   if (!me) return null;
   const q = quota(h);
+  // Forme de `member_usage` (nokker/household/quota.py) : `state` et `plan` du palier du foyer en plus.
   return {
     id: h.hh.id,
     mode: h.hh.mode,
+    state: "active",
+    plan: h.hh.plan,
     today: q.today,
     week: q.week,
     member: {
@@ -421,9 +432,24 @@ export async function handleHousehold(state: MockState, user: string, method: st
       created_at: new Date().toISOString(),
       expires_at: isoIn(14 * DAY),
       decided_at: null,
+      mail: mailAttempt(email),
     };
+    mailCount.set(iv, 1);
     h.invitations.push(iv);
     return (send(201, iv), true);
+  }
+  // Renvoi du mail d'invitation (noyau a0c1e765) : 3 envois au plus par invitation (le premier compte), 409 mail_limit ensuite.
+  const rs = path.match(/^\/v1\/household\/invitations\/([^/]+)\/resend$/);
+  if (rs && method === "POST") {
+    if (payerOnly()) return true;
+    const iv = h.invitations.find((x) => x.id === rs[1]);
+    if (!iv) return err(send, 404, "not_found", "invitation inconnue");
+    if (iv.state !== "pending") return err(send, 409, "not_pending", `invitation déjà ${iv.state}`);
+    const n = mailCount.get(iv) ?? 1;
+    if (n >= 3) return err(send, 409, "mail_limit", "2 renvois au plus par invitation");
+    mailCount.set(iv, n + 1);
+    iv.mail = mailAttempt(iv.email);
+    return (send(200, iv), true);
   }
   const ivm = path.match(/^\/v1\/household\/invitations\/([^/]+)$/);
   if (ivm && method === "DELETE") {

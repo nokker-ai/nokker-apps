@@ -48,7 +48,7 @@ describe("connexions OAuth (CONNECTORS-OAUTH, mock)", () => {
   it("préréglages : natures, fournisseurs (Drive à part avec sélecteur), Outlook plus « bientôt »", async () => {
     const l = await c.listConnectorsMulti();
     expect(l.presets.kinds).toEqual(["mail", "calendar", "contacts", "files", "tasks"]);
-    expect(l.presets.oauth?.filter((o) => o.provider === "google").map((o) => [o.services, !!o.picker])).toEqual([[["calendar", "contacts", "tasks"], false], [["files"], true]]);
+    expect(l.presets.oauth?.filter((o) => o.provider === "google").map((o) => [o.services, !!o.picker])).toEqual([[["mail", "calendar", "contacts", "tasks"], false], [["files"], true]]);
     expect(l.presets.mail_soon).toEqual([]);
     expect((await c.getCapabilities()).features).toMatchObject({ connectors_multi: true, connectors_oauth: true });
   });

@@ -1,6 +1,8 @@
 import { NokkerClient, type FetchLike } from "@nokker-apps/sdk";
 import { watchingFetch } from "./lokkal/keyWatch.js";
 import { webSurface } from "./surface.js";
+import { shellLang } from "./i18n/index.js";
+import { changesFirstSteps, pokeFirstSteps } from "./firststeps/refresh.js";
 import { onPresentScreen, PRESENT_WRITE_BLOCKED } from "./kiosk/scope.js";
 import { BRAND } from "@nokker-apps/brand";
 import { fakeShellAllowed, isNativeShell, resolveServerUrl } from "./platform/native.js";
@@ -20,9 +22,17 @@ const appFetch: typeof rawFetch = (url, init) => {
   if (method !== "GET" && method !== "HEAD" && onPresentScreen() && PRESENT_WRITE_BLOCKED.test(String(url))) {
     return Promise.reject(new Error("present-screen: decisions are made on the phone or on the machine"));
   }
-  return rawFetch(url, init);
+  const res = rawFetch(url, init);
+  // Un geste d'écriture sur les connecteurs / le foyer peut cocher une étape de « Premiers pas » : la coque la relit.
+  try {
+    const path = new URL(String(url), "http://x").pathname;
+    if (changesFirstSteps(method, path)) void Promise.resolve(res).then((r) => { if ((r as { ok?: boolean } | undefined)?.ok) pokeFirstSteps(); }, () => undefined);
+  } catch {
+    /* adresse illisible : rien à relire */
+  }
+  return res;
 };
 
 export function createClient(): NokkerClient {
-  return new NokkerClient({ baseUrl: SERVER_URL, userAgent: BRAND.userAgent, fetchImpl: appFetch, surface: webSurface() });
+  return new NokkerClient({ baseUrl: SERVER_URL, userAgent: BRAND.userAgent, fetchImpl: appFetch, surface: webSurface(), uiLang: () => shellLang() });
 }

@@ -1,0 +1,18 @@
+/* Rendu sobre (visual/lite.ts) : sans carte graphique, tout ce qui bouge ou floute re-rastérise de grands calques à chaque
+   image. On fige : même interface, immobile. */
+html.nk-lite *,
+html.nk-lite *::before,
+html.nk-lite *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  will-change: auto !important;
+  scroll-behavior: auto !important;
+}
+/* Le verre : plus de reflet qui tourne ni de passage de lumière (valeurs fixes, comme le mouvement réduit). */
+html.nk-lite.nk-glass {
+  animation: none !important;
+  --nk-glass-sweep: 38%;
+}

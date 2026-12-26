@@ -199,6 +199,15 @@ export interface Approval {
   reason: string;
   /** Avis de Nina — jamais rempli aujourd'hui, le champ existe déjà (APPROVALS.md §6). */
   advice: string | null;
+  /** Le texte ENTIER de ce que la carte lance ou écrit (terminal : la commande ; `write_file`/`patch` : le chemin puis le contenu ou le diff), CAVIARDÉ par la même règle que `target`, sauts de ligne gardés, plafond 8 000. Absent d'un noyau d'avant : le web garde l'affichage actuel sans dire qu'il est entier. Le web n'affiche JAMAIS `arguments`. */
+  full_text?: string | null;
+  /** Longueur d'origine de ce texte (avant le plafond). */
+  full_text_chars?: number | null;
+  /** Longueur d'origine de la cible et « coupée à 200 ? » (dérivées des arguments à la lecture, local seulement). */
+  target_chars?: number | null;
+  target_truncated?: boolean | null;
+  /** Commande qui LANCE un fichier (bash f.sh, python x.py, ./run…) : son contenu n'est pas affiché. `label` : texte gelé par HPC, DÉJÀ dans la langue, `{path}` échappé et tronqué au milieu par le noyau : à afficher TEL QUEL sur la FACE. */
+  runs_file?: Array<{ path: string; content: string; label: string }>;
   strength: ApprovalStrength;
   status: ApprovalStatus;
   created_at: string;
@@ -208,6 +217,9 @@ export interface Approval {
   decided_at: string | null;
   result_summary: string | null;
   error: string | null;
+  /** Lien `https://t.me/<bot>[/<app>]?startapp=<carte>` qui ouvre la Mini App d'approbation sur cette carte ; absent si Telegram
+   * n'est pas lié à ce compte. */
+  telegram_url?: string;
   /** Appel d'outil resté « en attente » dans le tour qui a posé la carte (LOKKAL.md §7.4.9) : le `tool.result` de
    * l'exécuteur porte ce même `call_id`. `null` (ou absent, noyau d'avant le 25.10) : carte d'appel direct, carte
    * distante. */
@@ -346,6 +358,29 @@ export interface TurnDeltaEvent {
   text: string;
 }
 
+/** Morceau du texte d'un appel modèle d'un tour lancé AILLEURS (CLIENT-API.md « Morceaux en direct », 23.12.2026, additif) : le même texte caviardé
+ * que le SSE. `seq` croît de 1 par événement du TOUR (un client qui rejoue par `Last-Event-ID` ignore un `seq` déjà vu) ; `reset: true` : le
+ * texte reçu n'est pas la réponse (l'appel a fini en outil), le client le vide. `turn.delta` reste la réponse qui fait foi. Un client qui
+ * lance lui-même le tour par le SSE ignore cet événement pour ce fil. */
+export interface TurnChunkEvent {
+  type: "turn.chunk";
+  thread_id: string;
+  turn_id: string;
+  seq: number;
+  call_index: number;
+  text: string;
+  reset?: boolean;
+}
+
+/** « Réfléchit… » : `start` à l'envoi de l'appel au modèle, `end` au premier morceau VISIBLE ou à la fin de l'appel. Jamais le contenu de la réflexion. */
+export interface TurnThinkingEvent {
+  type: "turn.thinking";
+  thread_id: string;
+  turn_id: string;
+  call_index: number;
+  state: "start" | "end";
+}
+
 /** Effet d'un outil en session locale (LOKKAL.md §7.4.2). */
 export type LocalToolEffect = "read" | "write" | "destructive" | "send_external" | "spend" | "secret";
 
@@ -372,6 +407,8 @@ export interface ToolResultEvent {
   name: string;
   /** `true` si l'outil est revenu en erreur (refus de permission compris, p. ex. « permissions:hardline »). */
   is_error?: boolean;
+  /** Libellé du refus POUR LA PERSONNE (texte gelé par HPC, dans la langue de la requête) : le web l'affiche TEL QUEL (ligne durable `role=status`) ; absent d'un noyau d'avant : rien de changé. Jamais `reason` ni `content` (texte pour le modèle). */
+  reason_label?: string;
   /** Compat (ancien format) : `!is_error`. Lire `is_error` d'abord. */
   ok?: boolean;
   ms?: number;
@@ -509,6 +546,22 @@ export interface ApprovalAutoReviewRevokedEvent {
   decision: "approve" | "reject";
   status: ApprovalStatus;
 }
+
+/** Fenêtre de diagnostic ssh en lecture seule d'un fil (core docs/SSH-SESSION-CARD.md) : jamais de contenu de commande, de sortie ni de raison. */
+export type SshSessionState = "opened" | "closed" | "expired" | "exhausted";
+export interface SshSessionEvent {
+  type: "ssh.session";
+  thread_id: string;
+  state: SshSessionState;
+  hosts: string[];
+  /** Échéance, ISO 8601. */
+  until: string;
+  used: number;
+  max: number;
+}
+
+/** `GET /v1/threads/{id}/ssh-session` : la fenêtre de diagnostic ouverte de ce fil (relecture au chargement et à la reconnexion du bus). */
+export type SshSessionView = { open: false } | { open: true; thread_id: string; hosts: string[]; until: string; used: number; max: number };
 
 /** Images du tour non lues : le modèle n'a pas la vision (LOKKAL.md §7.6), une fois par tour. */
 export interface AttachmentSkippedEvent {
@@ -651,6 +704,7 @@ import type { PaymentEvent } from "./payments.js";
 import type { PresenceChangedEvent } from "./presence.js";
 import type { DeviceRequestEvent } from "./device.js";
 import type { ApprovalRuleSource, BrowserEvent } from "./browser-live.js";
+import type { TaskCodeEvent } from "./atelier.js";
 
 export type NokkerEvent =
   | IncidentUpdatedEvent
@@ -664,8 +718,11 @@ export type NokkerEvent =
   | MemoryForgottenEvent
   | LspDiagnosticsEvent
   | AttachmentSkippedEvent
+  | SshSessionEvent
   | TurnStartedEvent
   | TurnDeltaEvent
+  | TurnChunkEvent
+  | TurnThinkingEvent
   | ToolCallEvent
   | ToolResultEvent
   | ToolInputDeltaEvent
@@ -688,7 +745,8 @@ export type NokkerEvent =
   | PresenceChangedEvent
   | DeviceRequestEvent
   | BrowserEvent
-  | BubbleEvent;
+  | BubbleEvent
+  | TaskCodeEvent;
 
 export const NOKKER_EVENT_TYPES = [
   "device.request",
@@ -699,8 +757,11 @@ export const NOKKER_EVENT_TYPES = [
   "memory.forgotten",
   "lsp.diagnostics",
   "attachment.skipped",
+  "ssh.session",
   "turn.started",
   "turn.delta",
+  "turn.chunk",
+  "turn.thinking",
   "tool.call",
   "tool.result",
   "tool.input.delta",
@@ -716,6 +777,7 @@ export const NOKKER_EVENT_TYPES = [
   "turn.cost",
   "turn.done",
   "thread.updated",
+  "thread.tier",
   "thread.deleted",
   "bubble.created",
   "bubble.updated",
@@ -747,6 +809,7 @@ export const NOKKER_EVENT_TYPES = [
   "browser.handoff",
   "browser.resumed",
   "browser.ended",
+  "task.code",
 ] as const satisfies readonly NokkerEvent["type"][];
 
 // ---------------------------------------------------------------------------
@@ -772,7 +835,15 @@ export type ChatAttachment =
   | { data: string; media_type?: string; name?: string }
   | { url: string }
   | { path: string }
-  | TextAttachment;
+  | TextAttachment
+  | FileAttachment;
+
+/** Fichier déposé sur la machine (`POST …/uploads`), joint au message par son identifiant (FILE-LOCAL.md §3). */
+export interface FileAttachment {
+  kind: "file";
+  upload_id: string;
+  name: string;
+}
 
 /** Texte reconnu SUR L'APPAREIL (LOKKAL-PHONE §4.3.1, lot P9), jamais un résultat d'outil :
  * - `device_ocr` : texte d'une photo ou d'un PDF — pièce de la personne, clôturée comme un contenu de tiers ;
@@ -812,7 +883,7 @@ export interface ChatCompletionChunk {
   object: "chat.completion.chunk";
   created: number;
   model: string;
-  choices: Array<{
+  choices?: Array<{
     index: number;
     delta: ChatCompletionChunkDelta;
     finish_reason: string | null;
@@ -821,9 +892,10 @@ export interface ChatCompletionChunk {
   /**
    * Extension Nokker (opt-in `X-Nokker-Stream-Tokens: 1`, CLIENT-API.md §Streaming) : `reset` = vider le texte
    * reçu jusqu'ici AVANT d'appliquer le delta de ce chunk (l'appel modèle a fini en outils, ou chunk final) ;
-   * `final` = ce chunk porte la réponse complète qui fait foi.
+   * `final` = ce chunk porte la réponse complète qui fait foi ; `thinking` = « réfléchit… » (`start` à l'envoi de l'appel au modèle, `end` au 1er
+   * morceau visible ou à la fin de l'appel), chunk SANS delta, jamais le contenu de la réflexion.
    */
-  nokker?: { reset?: boolean; final?: boolean };
+  nokker?: { reset?: boolean; final?: boolean; thinking?: { state: "start" | "end"; call_index: number } };
   /** Erreur du tour survenue après les en-têtes SSE (le noyau ne peut plus répondre en HTTP 500). */
   error?: { message?: string };
 }
@@ -901,7 +973,15 @@ export interface LocalSessionSummary {
   working?: boolean;
   /** Cartes en attente du fil ET de ses sous-agents `<fil>/sa-…`. */
   pending_approvals?: number;
+  /** Après un redémarrage du noyau (capacité `local_sessions_restore`, contrat provisoire de features) : `to_reopen` = session de
+   * code dont le bac n'est PAS rouvert, ses outils sont refusés jusqu'à `POST /v1/local/sessions {cwd, thread_id}`. Absent : `open`. */
+  state?: LocalSessionState;
 }
+
+export type LocalSessionState = "open" | "to_reopen";
+
+/** `GET /v1/local/sessions` : `registry: "unreadable"` = le registre des sessions est illisible, tous les fils non rouverts sont sans outils. */
+export type LocalRegistryState = "ok" | "unreadable";
 
 /** Réponse (202) de `POST /v1/threads/{id}/cancel` : cartes en attente du fil et de ses `/sa-` retirées ; sous-agents
  * (fond et premier plan) arrêtés (`subagents_cancelled`, §7.22.4). */
@@ -919,6 +999,8 @@ export interface CancelResult {
  * sinon. Contrat validé le 03.11.2026 (noyau p2/tts-stream). */
 export interface SpeechCapability {
   available: boolean;
+  /** Pourquoi la lecture n'est pas disponible (réponse 200 avec `available: false`) : `terms_outdated` = conditions à réaccepter. */
+  reason?: "terms_outdated" | (string & {});
   /** Plafond du texte lu, après nettoyage (`tts.web_max_chars`) : au-delà, 413 `too_long`. */
   max_chars: number;
   /** Format du flux de `POST …/speech` : `audio/mpeg` (lu par MediaSource pendant qu'il arrive). */

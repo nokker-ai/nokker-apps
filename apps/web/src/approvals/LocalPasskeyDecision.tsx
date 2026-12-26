@@ -6,6 +6,7 @@
  * Flow: `POST /v1/local/approvals/{id}/challenge` → `navigator.credentials.get` on SHA-256(challenge + "." + decision)
  * → `POST /v1/local/approvals/{id}/decision` (`WebAuthnApprovalDecision`). Refusing needs no passkey (`…/decide`).
  */
+import { useApproveLocked } from "./lock.js";
 import { useState } from "react";
 import { NokkerApiError, type Approval, type LocalApprovalChallenge, type LocalPasskey, type NokkerClient, type WebAuthnApprovalDecision } from "@nokker-apps/sdk";
 import { tr } from "../i18n/index.js";
@@ -95,6 +96,7 @@ export function LocalPasskeyDecision({
   reject: () => Promise<void>;
   onDecided: () => void;
 }) {
+  const locked = useApproveLocked();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   const approve = async (): Promise<void> => {
@@ -125,7 +127,7 @@ export function LocalPasskeyDecision({
   return (
     <div className="local-passkey" data-local-passkey="">
       <div className="bubble-actions">
-        <button type="button" className="btn btn-brass" data-lp="approve" disabled={busy} onClick={() => void approve()}>
+        <button type="button" className="btn btn-brass" data-lp="approve" disabled={busy || locked} onClick={() => void approve()}>
           {tr("Approve with my passkey")}
         </button>
         <button type="button" className="btn" data-lp="reject" disabled={busy} onClick={() => void refuse()}>

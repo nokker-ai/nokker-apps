@@ -19,7 +19,37 @@ import type { ScreenState } from "./screens.js";
 // §1 — Fil (« session » dans l'UI), permanent
 // ---------------------------------------------------------------------------
 
+/** Palier choisi pour un fil (THREAD-TIER.md). `astral` est la valeur du noyau (jamais `astra`, nom servi par l'éditeur) ; absente de `tier_available` tant que le Router et la classe de données ne sont pas prêts. */
+export type ThreadTier = "auto" | "ship" | "deep" | "astral";
+
+export type ThreadTierReason = "unavailable" | "deep_cap" | "down" | "refused_class";
+
+/** Réponse 200 de `PUT /v1/threads/{id}/tier` : la valeur STOCKÉE et les paliers permis (jamais « auto », toujours possible). */
+export interface ThreadTierResult {
+  thread_id: string;
+  tier_choice: ThreadTier;
+  tier_available: ThreadTier[];
+}
+
+/** Événement `thread.tier` : le choix d'un fil a changé (autre onglet compris). */
+export interface ThreadTierEvent {
+  type: "thread.tier";
+  thread_id: string;
+  tier_choice: ThreadTier;
+}
+
 export interface Thread {
+  /** Palier choisi pour ce fil (capacité `thread_tier`) ; absent = `auto`. */
+  tier_choice?: ThreadTier;
+  /** Paliers servis ET autorisés pour ce compte / cette machine. */
+  tier_available?: ThreadTier[];
+  /** Dernier palier réellement servi. */
+  tier_effective?: ThreadTier | null;
+  /** Pourquoi le palier forcé n'a pas servi (explicite, ne pas le déduire de `tier_effective`) : `null` en Auto et tant qu'aucun tour forcé n'a échoué ;
+   * vidé par le premier appel servi. `refused_class` est réservé à Astral. */
+  tier_unavailable_reason?: ThreadTierReason | null;
+  /** Nom lisible du modèle servi (sans lieu ni hébergeur). */
+  model_name?: string | null;
   /** `th_` + 12 hex ; = la valeur de `X-Session-Id` de `/v1/chat/completions`. */
   id: string;
   title: string;
@@ -32,12 +62,29 @@ export interface Thread {
   unread: number;
   bubble_count: number;
   last_snippet: string;
+  /** Noyau p2/integ-thread-parent : `"subagent"` pour un fil de sous-agent, avec `parent` = le fil de sa session (absents sinon). */
+  kind?: string;
+  parent?: string;
+  /** Fil « Premiers pas » (`kind: "first_steps"`) : épinglé en tête de la liste, sans bouton supprimer. */
+  pinned?: boolean;
+  /** Fil créé par un automate (CLI de banc, client non humain), posé à la création (capacité `thread_automate`) ; absent = faux. */
+  automate?: boolean;
+  /** Fil masqué de la liste (capacité `thread_hidden`) ; réversible, jamais une suppression ; absent = faux. */
+  hidden?: boolean;
   /** §9.5 : fil d'un passage d'agent ; absent pour un fil de session ordinaire. Rangé sous l'agent, pas dans la liste. */
   origin?: { kind: "agent"; agent_id: string; run_id: string };
 }
 
-/** Un fil de session ordinaire (à montrer dans la liste des sessions), pas un fil de passage d'agent. */
-export const isSessionThread = (t: Pick<Thread, "origin">): boolean => t.origin?.kind !== "agent";
+/** Fil d'un SOUS-AGENT (LOKKAL §7.22) : rangé sous sa session, jamais une ligne de la liste. Le noyau le marque (`kind: "subagent"`,
+ * `parent` = le fil de la session) ; à défaut, l'identifiant `<fil parent>/sa-<id>` le dit. */
+export const isSubagentThread = (t: string | { id?: string; kind?: string; parent?: string }): boolean => {
+  if (typeof t !== "string" && (t.kind === "subagent" || (typeof t.parent === "string" && t.parent !== ""))) return true;
+  const id = typeof t === "string" ? t : t.id;
+  return !!id && /\/sa-[A-Za-z0-9_-]+$/.test(id);
+};
+
+/** Un fil de session ordinaire (à montrer dans la liste des sessions), pas un fil de passage d'agent ni de sous-agent. */
+export const isSessionThread = (t: Pick<Thread, "origin"> & { id?: string; kind?: string; parent?: string }): boolean => t.origin?.kind !== "agent" && !isSubagentThread(t);
 
 /**
  * Un message d'un fil = une moitié de TOUR (noyau, BUBBLES.md §8) : chaque tour donne un message `user` puis
@@ -53,7 +100,7 @@ export interface ThreadMessage {
   /** Message user : identité de l'émetteur et canal du tour (`web`, `telegram`, `session`…). */
   sender?: string | null;
   channel?: string;
-  /** Absent côté noyau (P1) ; le mock le pose. */
+  /** Absent côté noyau (`BubbleHub.messages`) ; le mock ne le pose plus non plus (contrat test/core-contract). */
   created_at?: string;
   /** LOKKAL §7.6 (X7) : images jointes au message user ; octets par `GET /v1/threads/{id}/images/{sha256}`. */
   images?: {
@@ -78,7 +125,8 @@ export interface ThreadMessage {
   /** P7b : tâches du téléphone qui ont dépassé les 20 s du tour (bulle `phone_task`) ; l'état se relit avec le fil. La
    * suite arrive dans un tour du noyau (message user `origin: "phone_continue"`, jamais affiché comme la personne). */
   phone_tasks?: PhoneTaskNote[];
-  /** P9b : message de la personne masqué sur son appareil (compteurs par code, jamais de valeur). */
+  /** P9b : message de la personne masqué sur son appareil (compteurs par code, jamais de valeur). ⚠ Le noyau
+   * (p2/integ-beta-core, 07.12) ne le garde ni ne le rend : ne pas s'y fier à la relecture d'un fil. */
   redaction?: RedactionMeta;
 }
 
@@ -104,6 +152,10 @@ export interface CreateThreadRequest {
 
 export interface PatchThreadRequest {
   title?: string;
+  /** Épingler / désépingler (capacité `thread_pin` : le noyau l'accepte seulement quand il la liste). */
+  pinned?: boolean;
+  /** Masquer / afficher à nouveau (capacité `thread_hidden`) : réversible, aucune suppression. */
+  hidden?: boolean;
   /** Propriétaire seulement (403 sinon), utilisateurs connus seulement (400 sinon). */
   members?: string[];
 }
@@ -126,8 +178,12 @@ export interface SessionMessageResult {
 // §2 — Bulle
 // ---------------------------------------------------------------------------
 
-export const BUBBLE_KINDS = ["monitor", "search", "notify", "timer", "script", "media", "artifact", "agent_draft", "approval", "handoff", "plan_split", "brief", "pack_agents", "cast", "pointer", "browser", "screen"] as const;
+export const BUBBLE_KINDS = ["monitor", "search", "notify", "timer", "script", "media", "artifact", "agent_draft", "approval", "handoff", "plan_split", "brief", "pack_agents", "cast", "pointer", "browser", "screen", "file", "browser_control", "episode", "task"] as const;
 export type BubbleKind = (typeof BUBBLE_KINDS)[number];
+
+/** Valeur de l'en-tête `X-Nokker-Kinds` : les kinds que CE client sait afficher (une seule source : la liste ci-dessus). Le noyau n'émet un kind
+ * récent (`file`…) qu'à qui l'annonce, et envoie un texte de repli aux autres. */
+export const KNOWN_KINDS_HEADER = BUBBLE_KINDS.join(",");
 
 export const BUBBLE_STATUSES = ["idle", "working", "done", "failed"] as const;
 export type BubbleStatus = (typeof BUBBLE_STATUSES)[number];
@@ -226,6 +282,130 @@ export interface PageModeration {
   appeal: { fr: string; en: string };
 }
 
+/** Fichier proposé par Nina (core docs/FILE-OFFER.md §3) : jamais le contenu, seulement de quoi l'afficher et le télécharger. */
+export interface FileOfferState {
+  /** `fl_` + 16 hex. */
+  file_id: string;
+  name: string;
+  size: number;
+  /** Liste fermée : md, txt, csv, json. */
+  type: string;
+  /** Secondes epoch (flottant) chez le noyau (`nokker/files/tool.py`, `row.expires_at`) ; lire avec `kernelDate`. */
+  expires_at: number | string;
+  /** FILE-LOCAL.md : `"machine"` = fichier resté sur la machine liée (id `lf_` + 16 hex), servi par son noyau ; absent = nokker.ai. Additif : même kind `file`. */
+  origin?: "machine";
+  /** `mc_` + 16 hex de la machine, quand le fichier en vient (sinon l'origine du fil). */
+  machine_id?: string;
+}
+
+/** Fichier de la machine (`GET /v1/local/files`, FILE-LOCAL.md §1). */
+export interface MachineFile {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+  expires_at: number | string;
+}
+
+/** Réponse de `POST …/uploads` (FILE-LOCAL.md §3) : le fichier est posé dans `.nokker/inbox/<fil>/` de la session. */
+export interface MachineUpload {
+  upload_id: string;
+  name: string;
+  size: number;
+  type: string;
+}
+
+/**
+ * « Prendre la main » (core docs/BROWSER-POOL.md, drapeau `browser_control`, KIND NÉGOCIÉ : sans `browser_control` dans `X-Nokker-Kinds`
+ * le noyau pose une bulle `notify` de repli, sans lien). `screen_url` et `expires_at` n'existent que pendant `waiting` ; absents si le fil
+ * est partagé (alors seul Telegram porte le lien). `screen_url` est un IDENTIFIANT (il donne le pilotage du navigateur) : jamais affiché,
+ * journalisé, copié ni envoyé à une mesure ; ouvert seulement par le bouton, dans une fenêtre à part.
+ */
+export interface BrowserControlState {
+  control_id: string;
+  state: "waiting" | "resumed" | "closed";
+  reason: "captcha" | "challenge" | "login" | "2fa";
+  /** `view` (regarder Nina) = lot D. */
+  mode: "control";
+  url_host?: string;
+  screen_url?: string;
+  /** ISO 8601. */
+  expires_at?: string;
+}
+
+/**
+ * `episode` (core docs/NEVER-CLEAR.md §3) : mémoire de session déchargée de la fenêtre, créée par le noyau à la clôture d'un épisode
+ * (jamais négociée : tout client la reçoit). `status` toujours `done` ; actions de la bulle : `reload` (« Recharger dans le contexte »)
+ * et `archive` (« Archiver »).
+ */
+export interface EpisodeState {
+  episode_id: string;
+  title: string;
+  summary: string;
+  turns: number;
+  from_turn?: number | null;
+  to_turn?: number | null;
+  tokens_raw?: number;
+  closed_reason?: string;
+  day?: string;
+  keywords?: string[];
+}
+
+/**
+ * `task` (core p2/desktop-l2, e42d3723) : flux « ce que fait l'agent » d'une tâche du Bureau (`source: "desktop"`) ou de l'Atelier
+ * (`"atelier"`). Créée par le noyau, jamais par un client ; UNE par tâche et par fil ; `actions: []` (aucun bouton : Arrête =
+ * `cancelTurn`, Guide = `sendGuide`). Mise à jour = même bulle, `bubble.updated`, `state` COMPLET à chaque fois (pas de delta),
+ * `revision` croissant. Fermée (`closed_at`) à la fin ou à l'Arrête. `waiting` : la tâche attend la personne (le pas se traite sur
+ * la bulle `pointer`, séparée). `label` est en français côté noyau ; `op` / `detail` (optionnels, à venir) sont des codes stables
+ * et un paramètre brut NON FIABLE (texte, jamais HTML).
+ */
+export type TaskStatus = "running" | "waiting" | "done" | "stopped" | "failed";
+export type TaskStepState = "planned" | "running" | "done" | "refused" | "self" | "failed" | "stopped";
+/** Le texte dans la langue de l'interface : la version anglaise du noyau (`*_en`) quand l'interface n'est pas en français et qu'elle existe ; sinon le texte français. Le noyau ne choisit rien : la bulle est stockée une fois, lue par plusieurs clients. */
+export const localized = (lang: string, fr: string, en?: string | null): string => (lang !== "fr" && typeof en === "string" && en ? en : fr);
+
+export interface TaskStep {
+  id: string;
+  label: string;
+  /** Même libellé en anglais (`label_en`) ; absent : le français. */
+  label_en?: string;
+  state: TaskStepState;
+  op?: string;
+  detail?: string;
+}
+export interface TaskState {
+  task_id: string;
+  source: "desktop" | "atelier";
+  title: string;
+  /** Titre anglais, SEULEMENT pour un titre par défaut (« Pilotage du bureau », « Atelier ») ; un titre de script reste tel quel. */
+  title_en?: string;
+  status: TaskStatus;
+  steps: TaskStep[];
+  /** Étapes anciennes repliées par le noyau (> 0 au-delà de 50). */
+  folded?: number;
+  /** Ligne du noyau à afficher EN TÊTE, avant les étapes (≤ 300) : texte brut (ex. « Domaine ajouté par Nokker : … »). */
+  notice?: string;
+  /** `notice` en anglais quand `notice` existe. */
+  notice_en?: string;
+  /** Consignes de Guide que la tâche n'a PAS prises (arrivées après la fin du tour, en file à l'Arrête, à la fin ou à l'expiration) : chaînes brutes, texte seul ; ABSENT tant qu'il n'y en a pas ; la liste peut grossir d'une révision à l'autre. Jamais rejouées automatiquement. */
+  guides_dropped?: string[];
+  revision: number;
+  app?: string;
+}
+
+/** Ligne de `GET /v1/files`. */
+export interface OfferedFile {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+  /** Type MIME stocké (`text/markdown`…), `FileRow.public()`. */
+  media_type?: string;
+  /** Secondes epoch (flottant) chez le noyau, pas une chaîne ISO. */
+  created_at: number | string;
+  expires_at: number | string;
+}
+
 export interface ArtifactState {
   /** `pg_` + 16 hex, jamais dérivé du chemin ; une page par (fil, chemin). */
   page_id: string;
@@ -304,6 +484,9 @@ export interface AgentDraftState {
 
 export interface ApprovalBubbleState {
   approval_id: string;
+  /** Carte déposée chez nokker.ai par une machine liée (`mc_<16 hex>`) : à lire et décider par `/v1/link/machines/{m}/approvals/{id}`
+   * (RELAYED-CARDS-FRONT.md). Absent = carte du compte. */
+  machine_id?: string;
   /** Bulle posée par le noyau à une approbation du relecteur automatique (APPROVALS.md §8, BUBBLES.md) : affichage
    * seulement. Une bulle peut être réécrite : Révoquer et Restaurer se décident sur `GET /v1/approvals/{id}`. */
   tool_name?: string;
@@ -333,6 +516,10 @@ export interface BubbleStateByKind {
   pointer: PointerState;
   browser: BrowserBubbleState;
   screen: ScreenState;
+  file: FileOfferState;
+  browser_control: BrowserControlState;
+  episode: EpisodeState;
+  task: TaskState;
 }
 
 /**
@@ -684,6 +871,7 @@ export interface AgentRunEvent {
 
 export type BubbleEvent =
   | ThreadUpdatedEvent
+  | ThreadTierEvent
   | ThreadDeletedEvent
   | BubbleCreatedEvent
   | BubbleUpdatedEvent
@@ -697,6 +885,7 @@ export type BubbleEvent =
 
 export const BUBBLE_EVENT_TYPES = [
   "thread.updated",
+  "thread.tier",
   "thread.deleted",
   "bubble.created",
   "bubble.updated",
@@ -715,6 +904,27 @@ export const BUBBLE_EVENT_TYPES = [
 
 /** Applique un événement de bulle à une liste locale (fil courant), sans muter l'entrée. Les
  * bulles `notify` sans fil (`thread_id: null`) sont gardées : elles s'affichent dans le fil courant. */
+export const CLOSED_TASKS_MAX = 5;
+
+type CapRow = { id: string; kind: string; thread_id?: string | null; closed_at?: string | null; updated_at?: string };
+
+/** Interface sobre : par fil, seules les `max` tâches fermées les plus récentes (ordre de mise à jour) restent dans la pile ; le reste passe tel quel. */
+export function capClosedTasks<T extends CapRow>(list: readonly T[], max: number = CLOSED_TASKS_MAX): T[] {
+  const closed = list.filter((b) => b.kind === "task" && !!b.closed_at);
+  if (closed.length <= max) return [...list];
+  const keep = new Set<string>();
+  const byThread = new Map<string, T[]>();
+  for (const b of closed) byThread.set(b.thread_id ?? "", [...(byThread.get(b.thread_id ?? "") ?? []), b]);
+  for (const rows of byThread.values()) {
+    rows.sort((x, y) => String(y.updated_at ?? "").localeCompare(String(x.updated_at ?? "")));
+    for (const r of rows.slice(0, max)) keep.add(r.id);
+  }
+  return list.filter((b) => !(b.kind === "task" && !!b.closed_at) || keep.has(b.id));
+}
+
+/** Une bulle `task` fermée : conservée dans le fil, repliée, sans bouton (ni Arrête/Guide) ; son état est le dernier reçu. */
+export const isClosedTask = (b: { kind: string; closed_at?: string | null }): boolean => b.kind === "task" && !!b.closed_at;
+
 export function applyBubbleEvent(list: Bubble[], event: BubbleEvent, currentThread: string | null): Bubble[] {
   // Une bulle d'un fil de sous-agent (`<fil>/sa-<id>`, ses cartes) se montre dans le fil racine (§7.22, §7.28.14).
   const visible = (b: Bubble): boolean =>
@@ -736,7 +946,8 @@ export function applyBubbleEvent(list: Bubble[], event: BubbleEvent, currentThre
       return out;
     }
     case "bubble.closed":
-      return list.filter((x) => x.id !== event.bubble_id);
+      // Une `task` (Bureau, Atelier) fermée RESTE dans le fil, repliée : on relit ses étapes et son code. Les autres kinds partent.
+      return list.flatMap((x) => (x.id !== event.bubble_id ? [x] : x.kind === "task" ? [{ ...x, closed_at: x.closed_at ?? new Date().toISOString() } as Bubble] : []));
     default:
       return list;
   }
@@ -768,6 +979,15 @@ export function summarizeState(bubble: Bubble): string {
       return `page « ${bubble.state.title} » ${bubble.state.path} (v${bubble.state.version})`;
     case "notify":
       return `${bubble.state.from_title} : ${bubble.state.text}`;
+    case "browser_control":
+      // Jamais `screen_url` : c'est un identifiant de pilotage.
+      return `Nina bloquée${bubble.state.url_host ? ` sur ${bubble.state.url_host}` : ""} (${bubble.state.reason}, ${bubble.state.state})`;
+    case "episode":
+      return `mémoire de session « ${bubble.state.title} » (${bubble.state.turns} tours)`;
+    case "task":
+      return `tâche ${bubble.state.source === "atelier" ? "Atelier" : "Bureau"} « ${bubble.state.title} » (${bubble.state.status}, ${bubble.state.steps?.length ?? 0} étapes)`;
+    case "file":
+      return `fichier proposé « ${bubble.state.name} » (${bubble.state.type}, ${bubble.state.size} octets)`;
     case "agent_draft":
       return `${bubble.state.name} (${bubble.state.role}, ${bubble.state.model}) outils ${bubble.state.tools.join(", ")}`;
     case "approval":

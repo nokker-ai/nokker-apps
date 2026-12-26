@@ -10,6 +10,7 @@ export type CapabilityName =
   | "account"
   | "agents"
   | "approvals"
+  | "atelier"
   | "billing"
   | "browser_narration"
   | "cloud_byok"
@@ -17,6 +18,7 @@ export type CapabilityName =
   | "connectors_multi"
   | "connectors_oauth"
   | "consolidation"
+  | "desktop"
   | "accord"
   | "family_calendar"
   | "folder"
@@ -25,9 +27,12 @@ export type CapabilityName =
   | "house"
   | "household"
   | "household_paper"
+  | "device_removal_cuts_sessions"
   | "learning"
+  | "local_files"
   | "local"
   | "local_cost"
+  | "local_sessions_restore"
   | "long_memory"
   | "operate"
   | "packs"
@@ -41,12 +46,26 @@ export type CapabilityName =
   | "sso"
   | "steer"
   | "team"
+  | "thread_automate"
+  | "thread_hidden"
+  | "thread_pin"
+  | "thread_tier"
   | "threads"
   | "turn_cost"
   | "who_does_what";
+
+/** État RÉEL de la protection de provenance, en lecture seule (noyau 9.48.2 : `GET /v1/capabilities`, LOKKAL seulement ; absent du cloud et d'un noyau d'avant). */
+export interface ProvenanceState {
+  enabled: boolean;
+  strict: boolean;
+  allowlist_launders: boolean;
+  workspace_trusted: boolean;
+}
 
 export interface Capabilities {
   version: number;
   mode: "cloud" | "lokkal";
   features: Partial<Record<CapabilityName, boolean>> & Record<string, boolean>;
+  /** Lokkal seulement. */
+  provenance?: ProvenanceState;
 }

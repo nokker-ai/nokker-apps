@@ -4,6 +4,7 @@
  * explicitement commentées (le vrai serveur de ces routes n'existe pas encore côté noyau).
  */
 import { withTarget } from "./approval-target.js";
+import { publishLiveStream } from "./stream-events.js";
 import type { MockPage } from "./pages.js";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -293,7 +294,8 @@ export class MockState {
   readonly sso: boolean;
   readonly packsWeb: boolean;
   crewMail: "on" | "off" | "nobox";
-  readonly code: boolean;
+  /** Drapeau `code.enabled` ; modifiable par `POST /v1/dev/code` (tests : sessions de code sans relancer le mock). */
+  code: boolean;
   readonly cast: boolean;
   readonly browserLive: boolean;
   readonly screens: boolean;
@@ -557,7 +559,7 @@ export class MockState {
 
   /** Ajoute un tour (user + reply) et publie turn.started / turn.delta (UNIQUE) / turn.cost / turn.done (§8). */
   /** P9 : texte des pièces jointes, par id. */
-  attachments = new Map<string, { thread: string; id: string; kind: "text"; source: string; name: string; text: string; lang?: string; pages?: number; duration_s?: number }>();
+  attachments = new Map<string, { thread: string; id: string; kind: "text"; source: string; name: string; chars: number; text: string; lang?: string; pages?: number; duration_s?: number }>();
 
   appendTurn(threadId: string, user: string, reply: string, opts: { sender?: string | null; channel?: string; silent?: boolean; images?: MockTurn["images"]; origin?: "approval" | "phone_fetch" | "phone_continue"; attachments?: MockTurn["attachments"]; phone_fetch_offers?: PhoneFetchOffer[]; phone_fetched?: PhoneFetched[]; phone_tasks?: PhoneTaskNote[]; redaction?: RedactionMeta } = {}): MockTurn {
     const rec = this.ensureThread(threadId, user);
@@ -582,6 +584,7 @@ export class MockState {
     if (!opts.silent) {
       const turn_id = `${threadId}:${turn.index}`;
       this.publish({ type: "turn.started", thread_id: threadId, turn_id });
+      publishLiveStream(this, threadId, turn_id, reply);
       if (reply) this.publish({ type: "turn.delta", thread_id: threadId, turn_id, text: reply });
       publishTurnCost(this, threadId, turn_id, user, reply);
       this.publish({
@@ -602,8 +605,10 @@ export class MockState {
     const turns = rec.turns.filter((t) => before === undefined || t.index < before).slice(-Math.max(1, Math.min(200, limit)));
     const out: ThreadMessage[] = [];
     for (const t of turns) {
-      out.push({ index: t.index, role: "user", content: t.user, sender: t.sender, channel: t.channel, created_at: t.created_at, ...(t.images ? { images: t.images } : {}), ...(t.attachments ? { attachments: t.attachments } : {}), ...(t.origin ? { origin: t.origin } : {}), ...(t.redaction ? { redaction: t.redaction } : {}) });
-      out.push({ index: t.index, role: "assistant", content: t.reply, created_at: t.created_at, ...(t.phone_fetch_offers ? { phone_fetch_offers: t.phone_fetch_offers } : {}), ...(t.phone_fetched ? { phone_fetched: t.phone_fetched } : {}), ...(t.phone_tasks ? { phone_tasks: t.phone_tasks.map((x) => ({ ...x })) } : {}) });
+      // Forme de `BubbleHub.messages` du noyau : ni `created_at` ni `redaction` (le noyau ne les rend pas ; contrat
+      // vérifié par test/core-contract.test.ts).
+      out.push({ index: t.index, role: "user", content: t.user, sender: t.sender, channel: t.channel, ...(t.images ? { images: t.images } : {}), ...(t.attachments ? { attachments: t.attachments } : {}), ...(t.origin ? { origin: t.origin } : {}) });
+      out.push({ index: t.index, role: "assistant", content: t.reply, ...(t.phone_fetch_offers ? { phone_fetch_offers: t.phone_fetch_offers } : {}), ...(t.phone_fetched ? { phone_fetched: t.phone_fetched } : {}), ...(t.phone_tasks ? { phone_tasks: t.phone_tasks.map((x) => ({ ...x })) } : {}) });
     }
     return out;
   }
@@ -643,12 +648,24 @@ export class MockState {
     this.publish({ type: "thread.updated", thread: { ...rec.thread } });
   }
 
+  /** Trois fils d'automates (`automate: true`, champ posé à la création par le noyau, jamais déduit côté web) : pour le journey e2e et MOCK_AUTOMATES=1. */
+  seedAutomates(): void {
+    for (const n of [1, 2, 3]) {
+      const id = `th_auto000000${n}`;
+      if (!this.threads.has(id)) Object.assign(this.createThread(`banc ${n}`, { id }).thread, { automate: true });
+    }
+  }
+
   sortedThreads(): Thread[] {
+    // Premiers pas (MOCK_FIRST_STEPS=1) : le noyau crée le fil à part, épinglé, avant toute route ; le mock le fait à la lecture.
+    if (process.env.MOCK_FIRST_STEPS === "1" && !this.threads.has("th_7c1efirst01")) {
+      Object.assign(this.createThread("Premiers pas", { id: "th_7c1efirst01" }).thread, { kind: "first_steps", pinned: true });
+    }
     for (const id of this.threads.keys()) {
       const rec = this.threads.get(id)!;
       rec.thread.bubble_count = this.openBubblesOf(id).length;
     }
-    return [...this.threads.values()].map((r) => ({ ...r.thread })).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    return [...this.threads.values()].map((r) => ({ ...r.thread })).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updated_at.localeCompare(a.updated_at));
   }
 
   openBubblesOf(threadId: string): Bubble[] {

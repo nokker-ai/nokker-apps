@@ -9,6 +9,7 @@ import { Icon } from "../icons.js";
 import { tr } from "../i18n/index.js";
 import { MirrorPanel } from "../mirror/MirrorPanel.js";
 import { LocalMailbox } from "../localmail/LocalMailbox.js";
+import { ProvenanceLine } from "./ProvenanceLine.js";
 
 const POLL_MS = 5000;
 const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
@@ -40,6 +41,7 @@ function apiMessage(e: unknown): string {
 export function MachineTab({ client, toast }: { client: NokkerClient; toast(text: string, tone?: "ok" | "error"): void }): React.ReactElement {
   return (
     <section className="machine-tab" aria-label={tr("Machine")}>
+      <ProvenanceLine />
       <Processes client={client} toast={toast} />
       <Vault client={client} toast={toast} />
       <LocalMailbox client={client} toast={toast} />

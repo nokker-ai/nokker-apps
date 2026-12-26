@@ -17,10 +17,12 @@
   initial-value: 0%;
 }
 /* Même tour de 7 s que la flamme V1 : le reflet du bord tourne, un passage de lumière balaie le verre, les lueurs de fond dérivent. */
+/* Sobriété : plus de passage de lumière périodique sur tout le verre (il revenait toutes les 7 s et attirait
+   l'œil) ; le reflet reste FIXE à mi-course. Le liseré du bord tourne trois fois plus lentement et plus discret. */
 html.nk-glass {
+  --nk-glass-sweep: 38%;
   animation:
-    nk-glass-orbit 7s linear infinite,
-    nk-glass-sweep 7s ease-in-out infinite,
+    nk-glass-orbit 21s linear infinite,
     nk-glass-drift 11s ease-in-out infinite alternate;
 }
 @keyframes nk-glass-orbit {
@@ -63,7 +65,7 @@ html.nk-glass :is(.msg.nina .msg-body, .composer, .bubble, .pl-thumb, .pl-btn, .
   position: relative;
   border: 1px solid rgba(255, 255, 255, 0.28);
   background:
-    linear-gradient(105deg, transparent calc(var(--nk-glass-sweep) - 16%), rgba(255, 255, 255, 0.42) var(--nk-glass-sweep), transparent calc(var(--nk-glass-sweep) + 16%)),
+    linear-gradient(105deg, transparent calc(var(--nk-glass-sweep) - 16%), rgba(255, 255, 255, 0.16) var(--nk-glass-sweep), transparent calc(var(--nk-glass-sweep) + 16%)),
     linear-gradient(160deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.1) 55%, rgba(255, 255, 255, 0.04)),
     rgba(var(--glass), var(--glass-a));
   -webkit-backdrop-filter: blur(14px) saturate(170%) brightness(1.04);
@@ -84,8 +86,8 @@ html.nk-glass :is(.msg.nina .msg-body, .composer, .bubble, .pl-thumb, .pl-btn, .
   background: conic-gradient(
     from var(--nk-glass-angle),
     rgba(255, 255, 255, 0) 0turn,
-    rgba(255, 255, 255, 1) 0.07turn,
-    rgba(255, 214, 190, 0.7) 0.13turn,
+    rgba(255, 255, 255, 0.55) 0.07turn,
+    rgba(255, 214, 190, 0.4) 0.13turn,
     rgba(255, 255, 255, 0) 0.24turn,
     rgba(255, 255, 255, 0) 0.5turn,
     rgba(255, 255, 255, 0.5) 0.6turn,
@@ -99,7 +101,7 @@ html.nk-glass :is(.msg.nina .msg-body, .composer, .bubble, .pl-thumb, .pl-btn, .
 :root[data-theme="dark"].nk-glass :is(.msg.nina .msg-body, .composer, .bubble, .pl-thumb, .pl-btn, .pl-floor) {
   border-color: rgba(255, 255, 255, 0.12);
   background:
-    linear-gradient(105deg, transparent calc(var(--nk-glass-sweep) - 16%), rgba(255, 255, 255, 0.2) var(--nk-glass-sweep), transparent calc(var(--nk-glass-sweep) + 16%)),
+    linear-gradient(105deg, transparent calc(var(--nk-glass-sweep) - 16%), rgba(255, 255, 255, 0.08) var(--nk-glass-sweep), transparent calc(var(--nk-glass-sweep) + 16%)),
     linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.02)),
     rgba(var(--glass), var(--glass-a));
   box-shadow:
@@ -111,11 +113,11 @@ html.nk-glass :is(.msg.nina .msg-body, .composer, .bubble, .pl-thumb, .pl-btn, .
   background: conic-gradient(
     from var(--nk-glass-angle),
     rgba(255, 255, 255, 0) 0turn,
-    rgba(255, 255, 255, 0.75) 0.07turn,
-    rgba(255, 170, 130, 0.6) 0.13turn,
+    rgba(255, 255, 255, 0.42) 0.07turn,
+    rgba(255, 170, 130, 0.32) 0.13turn,
     rgba(255, 255, 255, 0) 0.24turn,
     rgba(255, 255, 255, 0) 0.5turn,
-    rgba(255, 255, 255, 0.35) 0.6turn,
+    rgba(255, 255, 255, 0.2) 0.6turn,
     rgba(255, 255, 255, 0) 0.68turn
   );
 }

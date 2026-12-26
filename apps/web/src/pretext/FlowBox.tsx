@@ -6,6 +6,7 @@
  * prédiction fausse ne peut donc jamais couper le texte, seulement raccourcir ou rallonger le glissement.
  */
 import React, { useLayoutEffect, useRef } from "react";
+import { isLite } from "../visual/liteState.js";
 import { canvasFont, flowEligible, lineHeightPx, measureHeightNow, pretextEnabled } from "./pretext.js";
 
 const GLIDE_MS = 220;
@@ -21,7 +22,8 @@ export function FlowBox({ text, className, as: Tag = "div", children }: { text: 
     if (!el) return;
     anim.current?.cancel();
     anim.current = null;
-    if (!on || typeof el.animate !== "function") {
+    // Rendu sobre : pas d'animation de hauteur (aucune animation Web ne tourne sans carte graphique).
+    if (!on || typeof el.animate !== "function" || isLite()) {
       el.removeAttribute("data-pretext");
       last.current = null;
       return;

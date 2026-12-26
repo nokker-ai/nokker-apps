@@ -34,7 +34,7 @@ export function KnockIndicator(): React.ReactElement | null {
       aria-label={`${knockStateText(k.state)}. ${label}`}
     >
       <Icon name={muted ? "micOff" : "mic"} size={16} />
-      <span className="knock-pill-label">{muted ? tr("Muted") : tr("Listening")}</span>
+      <span className="knock-pill-label">{muted ? tr("Muted") : tr("Listening for knocks")}</span>
     </button>
   );
 }

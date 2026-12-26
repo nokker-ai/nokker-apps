@@ -5,7 +5,7 @@
  * le partage en attente reste visible. Un connecteur d'un autre membre n'apparaît jamais ici sans partage. Le secret
  * vit dans son champ, jamais dans l'état React.
  */
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CONNECTOR_LABEL_FORBIDDEN,
   CONNECTOR_LABEL_MAX,
@@ -29,6 +29,7 @@ import { ConnectedSites } from "../sites/ConnectedSites.js";
 import { errorCode, errorKey, keyForCode } from "../onboarding/errors.js";
 import { buildCalendarRequest, buildMailRequest, orderPresets, presetLabel } from "../onboarding/flow.js";
 import { t, type Key, type Lang } from "../onboarding/i18n.js";
+import { listConnectorsMultiCached } from "./listing.js";
 import "./connectors.css";
 
 const PRESET_EXTRA_LABEL: Record<string, string> = {
@@ -49,6 +50,11 @@ export function connectorAddress(c: Pick<MultiConnector, "settings">): string {
 }
 
 /** Mes connecteurs d'une nature, le défaut d'abord puis par nom. */
+/** La liste avec la connexion qu'on vient de créer (déjà là : remplacée) ; sans liste lue, inchangé. */
+export function mergeCreated<T extends { connectors: MultiConnector[] }>(d: T | null, c: MultiConnector): T | null {
+  return d ? { ...d, connectors: [...d.connectors.filter((x) => x.id !== c.id), c] } : d;
+}
+
 export function mineOf(list: MultiConnector[], kind: MultiKind): MultiConnector[] {
   return list.filter((c) => c.kind === kind && c.access === "owner").sort((a, b) => Number(b.default) - Number(a.default) || a.label.localeCompare(b.label));
 }
@@ -95,6 +101,8 @@ export interface OAuthAccountGroup {
   provider: string;
   email: string;
   state: "ok" | "reconnect";
+  /** Phrase du noyau pour un compte à reconnecter (Google : chaque semaine pendant la bêta). */
+  message?: string;
   kinds: MultiKind[];
   connectors: MultiConnector[];
 }
@@ -107,7 +115,10 @@ export function oauthAccounts(list: MultiConnector[]): OAuthAccountGroup[] {
     const g = out.get(c.oauth_account.id) ?? { id: c.oauth_account.id, provider: c.provider ?? "", email: c.oauth_account.email, state: c.oauth_account.state, kinds: [], connectors: [] };
     if (!g.kinds.includes(c.kind)) g.kinds.push(c.kind);
     g.connectors.push(c);
-    if (c.oauth_account.state === "reconnect") g.state = "reconnect";
+    if (c.oauth_account.state === "reconnect") {
+      g.state = "reconnect";
+      if (c.oauth_account.message) g.message = c.oauth_account.message;
+    }
     out.set(g.id, g);
   }
   return [...out.values()];
@@ -146,16 +157,21 @@ export function ConnectorsMulti({ client, lang: L }: { client: NokkerClient; lan
   // Retour d'une connexion OAuth, lu une fois au chargement (l'adresse est déjà nettoyée).
   const [oauthBack, setOAuthBack] = useState<OAuthReturn | null>(() => takeOAuthReturn());
   const [loadError, setLoadError] = useState<Key | undefined>();
-  const refresh = useCallback(async () => {
+  // Une action (ajout, retrait, retour OAuth) force la lecture ; le chargement ordinaire passe par la lecture gardée 30 s.
+  // Une boîte tout juste créée s'affiche tout de suite (la réponse du noyau la porte) ; la relecture qui suit la confirme. Sans cela,
+  // « Aucune boîte reliée. » restait affiché pendant les secondes que prend la relecture.
+  const addLocal = useCallback((c: MultiConnector) => setData((d) => mergeCreated(d, c)), []);
+  const refresh = useCallback(async (force = true) => {
     try {
-      setData(await client.listConnectorsMulti());
+      setData(await listConnectorsMultiCached(client, force));
       setLoadError(undefined);
     } catch (err) {
       setLoadError(cmErrorKey(err));
     }
   }, [client]);
+  const freshFirst = useRef(oauthBack !== null);
   useEffect(() => {
-    void refresh();
+    void refresh(freshFirst.current);
   }, [refresh]);
 
   if (!data) return <section data-connectors-multi>{loadError ? <p className="ob-error" role="alert">{t(L, loadError)}</p> : null}</section>;
@@ -168,7 +184,7 @@ export function ConnectorsMulti({ client, lang: L }: { client: NokkerClient; lan
       {oauthBack ? <OAuthReturnBanner r={oauthBack} lang={L} onClose={() => setOAuthBack(null)} /> : null}
       {data.presets.oauth?.length && capability("connectors_oauth") !== false ? <OAuthPanel client={client} lang={L} data={data} fresh={oauthBack?.status === "done" ? oauthBack.account : null} onChanged={refresh} /> : null}
       {shownKinds(data).map((kind) => (
-        <KindSection key={kind} kind={kind} client={client} lang={L} data={data} onChanged={refresh} />
+        <KindSection key={kind} kind={kind} client={client} lang={L} data={data} onChanged={refresh} onCreated={addLocal} />
       ))}
       {shared.length ? (
         <article className="ob-conn" aria-labelledby="cm-shared" data-cm-shared>
@@ -184,7 +200,7 @@ export function ConnectorsMulti({ client, lang: L }: { client: NokkerClient; lan
   );
 }
 
-function KindSection(props: { kind: MultiKind; client: NokkerClient; lang: Lang; data: ConnectorsMultiListing; onChanged: () => Promise<void> }): React.ReactElement {
+function KindSection(props: { kind: MultiKind; client: NokkerClient; lang: Lang; data: ConnectorsMultiListing; onChanged: () => Promise<void>; onCreated?: (c: MultiConnector) => void }): React.ReactElement {
   const { kind, lang: L, data } = props;
   const mine = mineOf(data.connectors, kind);
   const [adding, setAdding] = useState(false);
@@ -209,9 +225,9 @@ function KindSection(props: { kind: MultiKind; client: NokkerClient; lang: Lang;
         !mine.length ? <p className="ob-note">{t(L, "cmViaOAuth")}</p> : null
       ) : adding ? (
         kind === "mail" || kind === "calendar" ? (
-          <AddForm kind={kind} client={props.client} lang={L} data={data} onDone={async (ok) => { setAdding(false); if (ok) await props.onChanged(); }} />
+          <AddForm kind={kind} client={props.client} lang={L} data={data} onDone={async (ok, created) => { setAdding(false); if (ok) { if (created) props.onCreated?.(created); await props.onChanged(); } }} />
         ) : (
-          <PasswordKindForm kind={kind} client={props.client} lang={L} data={data} onDone={async (ok) => { setAdding(false); if (ok) await props.onChanged(); }} />
+          <PasswordKindForm kind={kind} client={props.client} lang={L} data={data} onDone={async (ok, created) => { setAdding(false); if (ok) { if (created) props.onCreated?.(created); await props.onChanged(); } }} />
         )
       ) : !full ? (
         <div className="ob-actions inline">
@@ -259,7 +275,7 @@ function MineItem(props: { c: MultiConnector; client: NokkerClient; lang: Lang; 
       {address && address !== c.label ? <p className="cm-address mono">{address}</p> : null}
       {c.state === "reconnect" && c.oauth_account ? (
         <div className="ob-actions inline">
-          <p className="ob-note">{t(L, "cmReconnectNote", { provider: oauthProviderName(c.provider) })}</p>
+          <p className="ob-note" data-reconnect-note>{c.oauth_account.message ?? t(L, "cmReconnectNote", { provider: oauthProviderName(c.provider) })}</p>
           <ReconnectButton client={client} lang={L} oauthAccount={c.oauth_account.id} small />
         </div>
       ) : null}
@@ -446,16 +462,25 @@ export function buildCreateRequest(kind: "mail" | "calendar", get: (n: string) =
   return { kind, ...(label ? { label } : {}), settings, secret: base.secret };
 }
 
-function AddForm(props: { kind: "mail" | "calendar"; client: NokkerClient; lang: Lang; data: ConnectorsMultiListing; onDone: (ok: boolean) => Promise<void> }): React.ReactElement {
+/** Valeur de l'entrée « Outlook / Hotmail / Microsoft 365 » de la liste des préréglages mail (jamais envoyée au noyau). */
+const MS_PRESET = "oauth:microsoft";
+
+export function AddForm(props: { kind: "mail" | "calendar"; client: NokkerClient; lang: Lang; data: ConnectorsMultiListing; onDone: (ok: boolean, created?: MultiConnector) => Promise<void> }): React.ReactElement {
   const { kind, lang: L, data } = props;
   const presets = orderPresets(data.presets.mail ?? []);
   const soon = data.presets.mail_soon ?? [];
+  // Outlook / Hotmail / Microsoft 365 n'a pas de préréglage par mot de passe (le noyau l'exclut : auth OAuth) : dans la PREMIÈRE
+  // liste, une entrée qui lance directement le flux Microsoft ; « bientôt » (désactivée) tant que Microsoft n'est pas allumé.
+  const msEntry = (data.presets.oauth ?? []).find((e) => e.provider === "microsoft" && e.services.includes("mail"));
+  const msOn = !!msEntry?.enabled && capability("connectors_oauth") !== false;
+  const msSoon = !msOn && soon.includes("outlook");
   const [preset, setPreset] = useState(presets[0] ?? "gmail");
   const [calMode, setCalMode] = useState<"ical" | "caldav">("ical");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Key | undefined>();
   const regions = data.presets.mail_regions?.[preset] ?? [];
-  const help = data.presets.mail_help?.[preset]?.[L];
+  const viaMs = kind === "mail" && preset === MS_PRESET;
+  const help = data.presets.mail_help?.[viaMs ? "outlook" : preset]?.[L];
   const idp = `cm-add-${kind}`;
   const save = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -470,29 +495,44 @@ function AddForm(props: { kind: "mail" | "calendar"; client: NokkerClient; lang:
     setBusy(true);
     setError(undefined);
     try {
-      await props.client.createConnector(req);
-      await props.onDone(true);
+      const created = await props.client.createConnector(req);
+      await props.onDone(true, created);
     } catch (err) {
       setError(cmErrorKey(err));
       setBusy(false);
     }
   };
+  // Même action que « Connecter un compte Microsoft » : tous les services du fournisseur, puis l'écran Microsoft.
+  const goMs = (): void => {
+    if (!msEntry) return;
+    setBusy(true);
+    setError(undefined);
+    follow(props.client.startOAuth("microsoft", { services: msEntry.services })).catch((err) => {
+      setError(cmErrorKey(err));
+      setBusy(false);
+    });
+  };
   return (
     <form className="ob-form" onSubmit={(e) => void save(e)} autoComplete="off" data-cm-add={kind}>
-      <div className="ob-field">
+      {viaMs ? null : <div className="ob-field">
         <label htmlFor={`${idp}-label`}>{t(L, "cmLabel")}</label>
         <input id={`${idp}-label`} name="label" maxLength={CONNECTOR_LABEL_MAX} autoComplete="off" aria-describedby={`${idp}-label-hint`} />
         <p id={`${idp}-label-hint`} className="ob-note">{t(L, "cmLabelHint")}</p>
-      </div>
+      </div>}
       {kind === "mail" ? (
         <>
           <div className="ob-field">
             <label htmlFor={`${idp}-preset`}>{t(L, "mailPreset")}</label>
             <select id={`${idp}-preset`} name="preset" value={preset} onChange={(e) => setPreset(e.target.value)}>
-              {presets.map((p) => (
+              {presets.slice(0, 1).map((p) => (
                 <option key={p} value={p}>{providerLabel(p)}</option>
               ))}
-              {soon.map((p) => (
+              {msOn ? <option value={MS_PRESET}>{t(L, "cmOutlookEntry")}</option> : null}
+              {msSoon ? <option value={MS_PRESET} disabled>{t(L, "cmSoon", { name: t(L, "cmOutlookEntry") })}</option> : null}
+              {presets.slice(1).map((p) => (
+                <option key={p} value={p}>{providerLabel(p)}</option>
+              ))}
+              {soon.filter((p) => !(p === "outlook" && msSoon)).map((p) => (
                 <option key={p} value={p} disabled>{t(L, "cmSoon", { name: providerLabel(p) })}</option>
               ))}
               <option value="custom">{t(L, "presetCustom")}</option>
@@ -508,10 +548,18 @@ function AddForm(props: { kind: "mail" | "calendar"; client: NokkerClient; lang:
               </select>
             </div>
           ) : null}
-          <div className="ob-field">
+          {viaMs ? (
+            <div className="ob-field" data-cm-oauth-entry="microsoft">
+              {help ? <p className="ob-note" data-cm-help="outlook">{help}</p> : null}
+              <button type="button" className="ob-btn primary" disabled={busy} onClick={goMs} data-connect="microsoft">
+                {busy ? t(L, "cmRedirecting") : t(L, "cmConnectMicrosoft")}
+              </button>
+            </div>
+          ) : null}
+          {viaMs ? null : <div className="ob-field">
             <label htmlFor={`${idp}-address`}>{t(L, "mailAddress")}</label>
             <input id={`${idp}-address`} name="address" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
-          </div>
+          </div>}
           {preset === "custom" ? (
             <>
               <div className="ob-field"><label htmlFor={`${idp}-ih`}>{t(L, "imapHost")}</label><input id={`${idp}-ih`} name="imapHost" autoComplete="off" autoCapitalize="none" spellCheck={false} required /></div>
@@ -520,14 +568,14 @@ function AddForm(props: { kind: "mail" | "calendar"; client: NokkerClient; lang:
               <div className="ob-field"><label htmlFor={`${idp}-sp`}>{t(L, "smtpPort")}</label><input id={`${idp}-sp`} name="smtpPort" inputMode="numeric" defaultValue="587" required /></div>
             </>
           ) : null}
-          <div className="ob-field">
+          {viaMs ? null : <div className="ob-field">
             <label htmlFor={`${idp}-secret`}>{t(L, passwordLabelKey(preset, !!help))}</label>
             <input id={`${idp}-secret`} name="secret" type="password" autoComplete="off" required aria-describedby={`${idp}-tip`} />
-          </div>
-          <p id={`${idp}-tip`} className="ob-note" data-cm-help={help ? preset : undefined}>
+          </div>}
+          {viaMs ? null : <p id={`${idp}-tip`} className="ob-note" data-cm-help={help ? preset : undefined}>
             {help ? <>{help} </> : null}
             {t(L, "secretNote")}
-          </p>
+          </p>}
         </>
       ) : (
         <>
@@ -558,7 +606,7 @@ function AddForm(props: { kind: "mail" | "calendar"; client: NokkerClient; lang:
       )}
       {error ? <p className="ob-error" role="alert">{t(L, error)}</p> : null}
       <div className="ob-actions inline">
-        <button type="submit" className="ob-btn primary" disabled={busy}>{busy ? t(L, "saving") : t(L, "save")}</button>
+        {viaMs ? null : <button type="submit" className="ob-btn primary" disabled={busy}>{busy ? t(L, "saving") : t(L, "save")}</button>}
         <button type="button" className="ob-btn" disabled={busy} onClick={() => void props.onDone(false)}>{t(L, "cancel")}</button>
       </div>
     </form>
@@ -646,6 +694,7 @@ function OAuthAccountItem(props: { g: OAuthAccountGroup; client: NokkerClient; l
       </div>
       <p className="cm-address mono">{g.email}</p>
       <p className="ob-muted">{t(L, "cmOAuthServices", { services })}</p>
+      {g.state === "reconnect" && g.message ? <p className="ob-note" data-reconnect-note>{g.message}</p> : null}
       {error ? <p className="ob-error" role="alert">{t(L, error)}</p> : null}
       {confirming ? (
         <div className="ob-actions inline">
@@ -790,7 +839,7 @@ export function buildPasswordKindRequest(kind: "contacts" | "tasks", get: (n: st
   return { kind, ...(label ? { label } : {}), settings: { mode, username, ...(mode === "carddav" ? { url } : {}) }, secret };
 }
 
-function PasswordKindForm(props: { kind: MultiKind; client: NokkerClient; lang: Lang; data: ConnectorsMultiListing; onDone: (ok: boolean) => Promise<void> }): React.ReactElement {
+function PasswordKindForm(props: { kind: MultiKind; client: NokkerClient; lang: Lang; data: ConnectorsMultiListing; onDone: (ok: boolean, created?: MultiConnector) => Promise<void> }): React.ReactElement {
   const kind = props.kind as "contacts" | "tasks";
   const { lang: L, data } = props;
   const modes = data.presets[kind] ?? [];
@@ -812,7 +861,7 @@ function PasswordKindForm(props: { kind: MultiKind; client: NokkerClient; lang: 
       if (!req) return void setError("errFieldsRequired");
       setBusy(true);
       setError(undefined);
-      props.client.createConnector(req).then(() => props.onDone(true), (err) => { setError(cmErrorKey(err)); setBusy(false); });
+      props.client.createConnector(req).then((c) => props.onDone(true, c), (err) => { setError(cmErrorKey(err)); setBusy(false); });
     }}>
       <div className="ob-field">
         <label htmlFor={`${idp}-label`}>{t(L, "cmLabel")}</label>

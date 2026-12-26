@@ -612,6 +612,37 @@ button:disabled {
   border-radius: 10px;
   background: rgba(var(--ov), 0.06);
 }
+/* Bloc de code : sur téléphone il revient à la ligne (le défilement horizontal y est illisible) ; deux petits boutons sous le bloc. */
+.md-code {
+  max-width: 100%;
+  min-width: 0;
+}
+.md-code.wrapped pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.md-code-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  margin: -2px 0 6px;
+}
+.md-code-btn {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--soft);
+  min-height: 28px;
+}
+.md-code-btn[aria-pressed="true"] {
+  color: var(--strong);
+  border-color: var(--accent);
+}
 .md-rule {
   border: 0;
   border-top: 1px solid var(--line-strong);
@@ -846,7 +877,6 @@ button:disabled {
 }
 .bubble.leave {
   animation: nkleave 0.45s ease-in both;
-  pointer-events: none;
 }
 .bubble.fly {
   animation: nkfly 0.95s cubic-bezier(0.6, -0.1, 0.2, 1) both;
@@ -1816,7 +1846,34 @@ button:disabled {
    l'aria-label de l'article), statut masqué, outils serrés. */
 .app.narrow .bubble-inline {
   overflow-x: hidden;
-  max-height: 28vh;
+  max-height: 50vh;
+  max-height: 50dvh;
+  /* Un seul défilement pour le bandeau : le geste ne reste pas piégé dans la bulle, ni ne file sous le bandeau. */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+/* Une approbation à décider : une carte d'accord se LIT entière (raison, cible, conseil) avant d'être approuvée, boutons compris, sans défiler. */
+.app.narrow .bubble-inline.has-approval,
+.app.narrow .bubble-inline.has-approval:has(.bubble-body.pointer) {
+  /* le second sélecteur bat `.bubble-inline:has(.bubble-body.pointer)` (46vh, showme.css) : un guide ne rétrécit pas une carte d'accord */
+  max-height: 70vh;
+  max-height: 70dvh;
+}
+/* Le bandeau défile déjà : le corps de la bulle ne défile pas en plus. Deux défileurs imbriqués (corps à 62vh dans un
+   bandeau plus court) laissaient les dernières sources hors d'atteinte sur mobile. */
+.app.narrow .bubble-inline .bubble-body {
+  max-height: none;
+  overflow: visible;
+}
+/* Replier ou fermer reste à un tap, quelle que soit la hauteur déjà défilée : l'en-tête colle en haut du bandeau, sur un
+   fond OPAQUE (teinte de la bulle par-dessus le verre plein du thème, clair ou sombre) pour que les sources qui passent
+   dessous ne se lisent pas à travers. */
+.app.narrow .bubble-inline .bubble-head {
+  position: sticky;
+  top: -10px; /* le bandeau a 10 px de marge haute : sans cela, les sources se lisent au-dessus de l'en-tête */
+  z-index: 3;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(180deg, rgba(var(--krgb), 0.1), rgba(var(--krgb), 0.03)), rgb(var(--glass));
 }
 /* Bandeau replié : une ligne (icône, titre de la dernière bulle, nombre), un tap le déplie. */
 .bubble-inline.folded {
@@ -6055,7 +6112,504 @@ input[type="radio"] {
   background: rgba(var(--ov), 0.06);
   font-size: 12px;
 }
+.provenance-off h2,
+.provenance-off p {
+  font-weight: 700;
+}
+.provenance-off {
+  border: 1px solid var(--danger, #b3261e);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.approval-runs-file {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--warn, #b26a00);
+  background: var(--warn-bg, rgba(214, 140, 0, 0.12));
+}
+.approval-runs-file p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.approval-full {
+  margin: 4px 0 0;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(var(--ov), 0.06);
+  font-size: 12px;
+}
 .approval-target-full {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* Carte qui attend et que ce navigateur ne peut pas décider : les vrais chemins (Telegram, passkey), en boutons. */
+.approval-no-device a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.approval-no-device .bubble-actions {
+  flex-wrap: wrap;
+}
+
+/* Bulle « fichier » : nom, type, taille, bouton « Télécharger ». */
+.file-offer-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.file-offer-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.file-offer-type {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--soft);
+}
+.file-offer-meta {
+  margin: 4px 0 8px;
+}
+
+/* Conditions modifiées : bandeau non bloquant en tête de l'app (liste de ce qui change, texte à la demande). */
+.terms-banner { margin: calc(8px + var(--safe-top, 0px)) 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--panel); }
+.terms-banner-title { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.terms-banner-list { margin: 0 0 8px; padding-left: 18px; font-size: 14px; line-height: 1.45; }
+.terms-banner-meta { color: var(--muted); font-size: 13px; }
+.terms-banner .ob-terms { max-height: 40vh; overflow: auto; margin: 8px 0; }
+.terms-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.terms-banner-actions .ob-btn { min-height: 44px; }
+
+/* Bulle « Prendre la main » (bubbles/BrowserControl.tsx) */
+.browser-control p { margin: 4px 0; }
+.browser-control .bc-title { font-size: 1.05rem; margin-bottom: 2px; }
+.browser-control a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; text-decoration: none; }
+
+/* Bulle `task` (flux d'étapes du Bureau / de l'Atelier). */
+.task-steps { list-style: none; margin: 0.4rem 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.task-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
+.task-glyph { width: 1.1em; text-align: center; flex: none; }
+.task-label { min-width: 0; overflow-wrap: anywhere; }
+.task-step.running .task-label { font-weight: 600; }
+.task-step.planned { opacity: 0.75; }
+.task-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+.task-controls input { flex: 1 1 10rem; min-width: 0; }
+.task-bar { border-top: 1px solid var(--line, rgba(128,128,128,0.35)); padding: 0.5rem 0.75rem; }
+.task-bar-line { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
+.atelier-card { margin: 0.4rem 0; }
+.atelier-purpose { overflow-wrap: anywhere; }
+.atelier-kv dd { overflow-wrap: anywhere; }
+.code-pre { max-height: 24rem; overflow: auto; margin: 0.25rem 0; padding: 0.5rem; white-space: pre; font-size: 0.85em; }
+.code-file-name { margin: 0.4rem 0 0; }
+.atelier-scripts { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+.atelier-script { border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.75rem; }
+.atelier-journal { list-style: none; margin: 0.25rem 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; overflow-wrap: anywhere; }
+.task-notice { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.task-code { margin-top: 0.4rem; }
+
+/* ── Tiroir lisible (21.12) : un seul bouton « Nouvelle session », feuille de création, liste groupée par date,
+   filtre discret, Crew/Code en bas. Mobile d'abord. */
+.drawer-head {
+  padding: 0 4px;
+}
+.drawer-new-btn {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 700;
+}
+.drawer-new-btn[aria-expanded="true"] {
+  background: rgba(var(--ov), 0.1);
+  color: var(--strong);
+}
+.drawer-sheet {
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 4px 6px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.drawer-sheet input {
+  flex: none;
+  width: 100%;
+  background: var(--drawer);
+}
+.drawer-sheet .btn {
+  width: 100%;
+  min-height: 44px;
+}
+.drawer-new-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.origin-tools {
+  padding: 0 4px 4px;
+}
+.origin-select {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--soft);
+  font: inherit;
+  font-size: 13px;
+}
+.drawer-list {
+  flex: 1 1 auto;
+  gap: 0;
+}
+.drawer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.drawer-group-title {
+  margin: 0;
+  padding: 14px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.drawer .session-row {
+  min-height: 44px;
+  padding: 6px 12px;
+}
+.drawer .session-snippet {
+  display: none;
+}
+.drawer .session-row.offline .session-snippet {
+  display: block;
+}
+.drawer .session-name {
+  flex-wrap: nowrap;
+  min-width: 0;
+  font-weight: 500;
+}
+.session-title {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drawer .session-row.current .session-name {
+  font-weight: 700;
+}
+.drawer .origin-pill {
+  flex: none;
+  margin-left: 0;
+}
+.drawer-places-bottom {
+  margin: 6px 0 0;
+  padding: 8px 0 0;
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.drawer-places-bottom .place {
+  min-height: 40px;
+}
+.drawer-foot {
+  margin-top: 0;
+  padding-top: 8px;
+}
+.drawer-head .drawer-new-btn {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 44px;
+  white-space: nowrap;
+}
+.drawer .session-row {
+  padding-right: 40px;
+}
+.drawer .session-count {
+  display: none;
+}
+.drawer-places-bottom {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.drawer-places-bottom .place {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.drawer-places-bottom .place-label {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer-places-bottom .place.on::before {
+  display: none;
+}
+.app.narrow .drawer-foot {
+  display: none;
+}
+.drawer-places-bottom .place {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 54px;
+  padding: 6px 4px;
+}
+.drawer-places-bottom .place .nav-count {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.drawer .session-working {
+  flex: none;
+  white-space: nowrap;
+}
+/* Menu « … » d'une session, renommage en place, titre provisoire en gris. */
+.session-menu {
+  position: absolute;
+  top: 6px;
+  right: 34px;
+  z-index: 2;
+}
+.session-menu-btn {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.session-wrap:hover .session-menu-btn,
+.session-menu-btn:focus-visible,
+.session-menu-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .session-menu {
+    top: 50%;
+    right: 40px;
+    transform: translateY(-50%);
+  }
+  .session-menu-btn {
+    opacity: 0.7;
+  }
+  .drawer .session-row {
+    padding-right: 84px;
+  }
+}
+.session-menu-pop {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.session-menu-pop button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.session-menu-pop button:hover,
+.session-menu-pop button:focus-visible {
+  background: rgba(var(--ov), 0.08);
+}
+.session-rename {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+}
+.session-rename input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  padding: 0 12px;
+}
+.session-title.placeholder {
+  color: var(--muted);
+  font-style: italic;
+}
+/* Palier du fil (Auto / Ship / Deep / Astral). */
+.tier-picker { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.tier-pill { border: 0; cursor: pointer; min-height: 28px; color: var(--soft); }
+.tier-pill.abroad { background: rgba(var(--accent-rgb), 0.18); color: var(--accent); }
+.tier-pill.down { box-shadow: inset 0 0 0 1px var(--accent); }
+.tier-pop { right: auto; left: 0; }
+.tier-pop button[aria-checked="true"] { font-weight: 700; }
+.tier-down { font-size: 12px; color: var(--muted); }
+/* Les menus de l'en-tête (paliers, actions) passent AU-DESSUS de la zone de chat : sans cela le clic tombait sur .chat-scroll
+ * (contrôle réel contre la bêta, 22.12 : « Deep » visible mais impossible à choisir). */
+.topbar:has(.tier-pop, .session-menu-pop) {
+  z-index: 30; /* seulement menu ouvert : un z-index permanent enfermait le menu du compte (z 100) sous la couche des bulles (z 40) */
+}
+.tier-pop,
+.session-menu-pop {
+  z-index: 40;
+}
+.slow-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+/* Session de code à rouvrir après un redémarrage du noyau local. */
+.reopen-pill {
+  background: var(--warn-bg, rgba(214, 140, 0, 0.16));
+  color: var(--warn, #b26a00);
+}
+.reopen-banner {
+  margin: 8px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.reopen-banner.alert {
+  border-color: var(--warn, #b26a00);
+}
+.reopen-banner p {
+  margin: 0 0 6px;
+}
+
+
+/* Groupe « Automates » (fils de banc) : titre cliquable, replié par défaut ; « Masqués » dessous. */
+.drawer-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.drawer-group-toggle:focus-visible {
+  outline: 2px solid var(--focus, currentColor);
+  outline-offset: 2px;
+}
+.drawer-group-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.drawer-hidden {
+  padding: 4px 12px 8px;
+}
+.drawer-hidden .hidden-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.drawer-hidden .hidden-row .session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* Fichiers déposés pour Nina sur la machine (FILE-LOCAL.md) : une puce par pièce, avec son état. */
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0;
+}
+.composer-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.composer-file.bad {
+  border-color: var(--danger, #c0392b);
+}
+.composer-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40vw;
+}
+
+/* Carte d'accord dans le plateau du téléphone : boutons désactivés tant qu'ils ne sont pas entièrement en vue (approvals/DecideArea.tsx) ; la raison est collée
+   en bas du plateau, sur un fond qui s'estompe vers le haut : on voit qu'il y a une suite. */
+.approval-decide {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.approval-scroll-hint {
+  display: block;
+  width: calc(100% + 24px);
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  position: sticky;
+  bottom: -4px;
+  z-index: 2;
+  margin: 6px -12px -4px;
+  padding: 22px 14px 8px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--muted, inherit);
+  background: linear-gradient(to bottom, transparent, rgb(var(--glass)) 55%);
+}
+
+.approval-out-val { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; direction: ltr; unicode-bidi: bidi-override; text-align: left; max-width: 100%; }
+pre.approval-out-val { max-height: 40vh; overflow: auto; }
+.approval-out-inv { color: var(--warn, #d9822b); font-weight: 700; }
+
+/* Liens des réponses : nom du site à côté d'un lien trompeur, confirmation au clic. */
+.guarded-link { cursor: pointer; text-decoration: underline; color: var(--link, inherit); }
+.link-host { margin-left: 4px; font-size: 0.85em; opacity: 0.8; overflow-wrap: anywhere; }
+.link-confirm-back { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.45); }
+.link-confirm { max-width: 520px; width: 100%; max-height: 90vh; overflow: auto; padding: 16px; border-radius: 12px; background: var(--popover, #fff); color: inherit; text-align: left; }
+.link-confirm-title { margin: 0 0 8px; overflow-wrap: anywhere; }
+.link-confirm .approval-out-val { max-height: 30vh; overflow: auto; }
+.guarded-card .link-host { display: block; margin: 4px 0 0; font-size: 12px; }

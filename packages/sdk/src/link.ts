@@ -30,6 +30,22 @@ export interface LinkedMachine {
   created_at: number;
   /** Dernier contact du relais (secondes epoch), `null` si jamais vu ou inconnu. */
   last_seen_at: number | null;
+  /** Noyau 4bc6258e (GATEWAY.md §4.1) : tunnel ouvert maintenant ; `offline_at` : depuis quand il ne l'est plus. */
+  online?: boolean;
+  offline_at?: number | string | null;
+  /** `https://<nom>.nokker.app`. */
+  url?: string;
+  /** Vrai tant que le nom est celui que la machine a déclaré (préfixé du prénom du compte) : l'écran propose de le choisir. */
+  name_is_default?: boolean;
+}
+
+/** Réponse de `POST /v1/link/machines/{id}/rename` : l'ancienne adresse cesse de répondre. */
+export interface RenamedMachine {
+  machine_id: string;
+  name: string;
+  host: string;
+  url: string;
+  previous_host: string;
 }
 
 export interface LinkedMachines {

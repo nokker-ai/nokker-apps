@@ -31,7 +31,8 @@ export const FR_KNOCK: Record<string, string> = {
   "Knock to call is paused: listen again": "Frapper pour appeler est en pause : réécouter",
   "Muted": "Coupé",
   "Listening": "À l'écoute",
-  "Knock knock knock": "toc toc toc",
+  "Listening for knocks": "À l'écoute des coups",
+  "Type your message": "Écris ton message",
   // Nœud maison (natif) — textes gelés à la relecture des textes le 06.11 (1, 2, 3, 5) ; « Not turned on… » et « I'm listening… » à geler.
   "Off by default. When on, this device listens to the room to recognise three knocks, and nothing else. The sound is analysed on this device then erased at once: it is neither recorded nor sent, and nothing leaves before the three knocks. A banner shows it while it is on. Turning it on asks for Face ID, Touch ID or the passcode of this device.":
     "Éteint par défaut. Allumé, cet appareil écoute la pièce pour reconnaître trois coups frappés, et rien d'autre. Le son est analysé sur l'appareil puis effacé aussitôt : il n'est ni enregistré ni envoyé, et rien ne part avant les trois coups. Un bandeau le signale tant que c'est allumé. Allumer demande Face ID, Touch ID ou le code de cet appareil.",

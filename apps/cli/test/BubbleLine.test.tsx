@@ -74,6 +74,13 @@ describe("BubbleLine (ink-testing-library)", () => {
     expect(frame).toContain("page tarifs.html");
   });
 
+  it("file : titre + nom et taille, et un état incomplet ne plante pas", () => {
+    const b = { ...searchBubble, kind: "file", title: "Poème", status: "done", state: { file_id: "fl_0123456789abcdef", name: "poeme.md", size: 3482, type: "md", expires_at: "2027-01-05T00:00:00Z" } } as unknown as Bubble;
+    expect(render(<BubbleLine bubble={b} spinnerFrame={0} />).lastFrame()).toContain("poeme.md (3,4 Ko)");
+    const bad = { ...b, state: {} } as unknown as Bubble;
+    expect(render(<BubbleLine bubble={bad} spinnerFrame={0} />).lastFrame()).toContain("Poème");
+  });
+
   it("ignore proprement un kind inconnu du client", () => {
     const b = { ...searchBubble, kind: "hologramme", title: "Futur", state: {} } as unknown as Bubble;
     const frame = render(<BubbleLine bubble={b} spinnerFrame={0} />).lastFrame();

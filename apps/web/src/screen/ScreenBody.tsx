@@ -8,6 +8,7 @@ import React, { useEffect, useState } from "react";
 import { NokkerApiError, type Bubble } from "@nokker-apps/sdk";
 import { useStore } from "../context.js";
 import { tr } from "../i18n/index.js";
+import { frameClientOf } from "../sessions/frameClient.js";
 import "./screen.css";
 
 type ScreenBubble = Extract<Bubble, { kind: "screen" }>;
@@ -31,7 +32,7 @@ export function ScreenBody({ b, readOnly }: { b: ScreenBubble; readOnly: boolean
     <div className="bubble-body screen">
       <p className="fine screen-note">{note}</p>
       {st.html ? (
-        <ScreenFrame screenId={st.screen_id} version={st.version} html={st.html} title={tr("Preview of the wall screen: {0}", st.title)} />
+        <ScreenFrame screenId={st.screen_id} version={st.version} title={tr("Preview of the wall screen: {0}", st.title)} />
       ) : st.html_too_large ? (
         <p className="fine">{tr("The screen is too large to preview here.")}</p>
       ) : null}
@@ -51,13 +52,14 @@ export function ScreenBody({ b, readOnly }: { b: ScreenBubble; readOnly: boolean
 /** The preview, served by the core under ITS OWN CSP (sandbox without scripts, default-src 'none'): a `srcdoc` page would
  * inherit the web's CSP, whose `style-src 'self'` blocks the screen's style. A new signed URL per version. Fallback to
  * `srcdoc` only for an older core (404 / 401 / 403 on frame-url). Never allow-scripts, never allow-same-origin. */
-function ScreenFrame({ screenId, version, html, title }: { screenId: string; version: number; html: string; title: string }) {
+function ScreenFrame({ screenId, version, title }: { screenId: string; version: number; title: string }) {
   const store = useStore();
+  const fc = frameClientOf(store); // le client du fil (passerelle d'une machine), pas celui du cloud
   const [src, setSrc] = useState<{ v: number; url: string | null; fallback: boolean } | null>(null);
   useEffect(() => {
     let live = true;
-    store.client.screenFrameUrl(screenId).then(
-      (r) => live && setSrc({ v: version, url: store.client.resolveUrl(r.url), fallback: false }),
+    fc.screenFrameUrl(screenId).then(
+      (r) => live && setSrc({ v: version, url: fc.resolveUrl(r.url), fallback: false }),
       (e) => {
         if (!live) return;
         const status = e instanceof NokkerApiError ? e.status : 0;
@@ -67,8 +69,9 @@ function ScreenFrame({ screenId, version, html, title }: { screenId: string; ver
     return () => {
       live = false;
     };
-  }, [store.client, screenId, version]);
+  }, [fc, screenId, version]);
   if (!src || src.v !== version) return null;
   if (src.url) return <iframe key={src.url} className="screen-frame" title={title} sandbox="" src={src.url} referrerPolicy="no-referrer" />;
-  return src.fallback ? <iframe className="screen-frame" title={title} sandbox="" srcDoc={html} referrerPolicy="no-referrer" /> : null;
+  // Sans cadre signé du noyau : pas d'aperçu.
+  return src.fallback ? <p className="fine" data-screen-no-preview>{tr("This version of Nokker cannot preview the page safely: look at the screen.")}</p> : null;
 }

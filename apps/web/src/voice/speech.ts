@@ -32,14 +32,22 @@ export function speechErrorText(e: unknown): string {
 
 const caps = new WeakMap<object, Promise<SpeechCapability | null>>();
 /** The core's capability, kept per client once the core answered (200, or 404: off); `null`: no « Listen » button.
- * Any other failure (no session yet, network) is not kept: the next call asks again. */
+ * Any other failure (no session yet, network) is not kept: the next call asks again. A 200 « unavailable because the terms
+ * must be accepted again » is NOT kept either (it ends as soon as the person accepts) and is returned as is, so the button
+ * shows locked with its reason instead of being absent. */
 export function speechCapability(client: Pick<NokkerClient, "getSpeechCapability">): Promise<SpeechCapability | null> {
   // The core said the voice is off for this caller (`speech` capability): no probe.
   if (offCap("speech")) return Promise.resolve(null);
   let p = caps.get(client);
   if (!p) {
     p = client.getSpeechCapability().then(
-      (c) => (c?.available ? c : null),
+      (c) => {
+        if (c && !c.available && c.reason === "terms_outdated") {
+          caps.delete(client);
+          return c;
+        }
+        return c?.available ? c : null;
+      },
       () => {
         caps.delete(client);
         return null;
@@ -48,6 +56,16 @@ export function speechCapability(client: Pick<NokkerClient, "getSpeechCapability
     caps.set(client, p);
   }
   return p;
+}
+
+/** The terms were just accepted: forget what was kept, the next `speechCapability` asks the core again. */
+export function forgetSpeechCapability(client: object): void {
+  caps.delete(client);
+}
+
+/** « Listen » is shown when the voice is available, or locked only by the terms (shown disabled, with its reason). */
+export function speechButtonShown(c: SpeechCapability | null): boolean {
+  return !!c && (c.available || c.reason === "terms_outdated");
 }
 
 const once = (t: EventTarget, ev: string): Promise<void> => new Promise((ok) => t.addEventListener(ev, () => ok(), { once: true }));

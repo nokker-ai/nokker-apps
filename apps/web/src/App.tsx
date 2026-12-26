@@ -1,11 +1,14 @@
+import { probeCodeSessions } from "./code/probe.js";
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { isSessionThread, type Thread } from "@nokker-apps/sdk";
 import { BRAND } from "@nokker-apps/brand";
 import { useNokker } from "./store.js";
-import { StoreContext } from "./context.js";
+import { OriginNameContext, StoreContext } from "./context.js";
 import { Drawer, type UnifiedDrawer } from "./components/Drawer.js";
 import { useOrigins } from "./sessions/useOrigins.js";
-import { mirrorOf, parseThreadRoute, unifiedRows } from "./sessions/origins.js";
+import { TierPicker } from "./tier/TierPicker.js";
+import { OPEN_REMOTE_EVENT } from "./notify/model.js";
+import { CLOUD, mirrorOf, parseThreadRoute, unifiedRows } from "./sessions/origins.js";
 import { clearShare, onShareSignal, pendingShares, shareTitle, sharePrefill, type Prefill } from "./platform/share.js";
 import { watchZoneEvents } from "./platform/zones.js";
 import { answerRequest, declareCaps, pimPlugin } from "./platform/pim.js";
@@ -17,23 +20,34 @@ import { Chat } from "./components/Chat.js";
 import { BubbleLayer } from "./components/BubbleLayer.js";
 import { DeletingScreen } from "./components/DeletingScreen.js";
 import { TermsReaccept } from "./components/TermsReaccept.js";
+import { TermsBanner } from "./components/TermsBanner.js";
+import { setTermsPending } from "./terms/pending.js";
+import type { FirstStepsView, TermsChange } from "@nokker-apps/sdk";
 import { FirstSteps } from "./onboarding/FirstSteps.js";
 import { SessionModeBar, modeTarget } from "./modes/SessionModeBar.js";
 import { ConnectorsTab, uiLang } from "./components/ConnectorsTab.js";
+import { FirstStepsPanel } from "./firststeps/FirstSteps.js";
+import { takeFirstStepsReturn, firstStepsReturn } from "./firststeps/model.js";
+import { onFirstStepsPoke, POLL_MS, shouldPoll } from "./firststeps/refresh.js";
 import { shellLang, tr } from "./i18n/index.js";
 import { normLang, t, type Lang } from "./onboarding/i18n.js";
 import { AccountMenu } from "./nav/AccountMenu.js";
+import { onlyHidden } from "./sessions/groups.js";
 import { LearningView } from "./learning/LearningView.js";
-import { CommandPalette, type Command } from "./nav/CommandPalette.js";
-import { navViews, type ViewId } from "./nav/views.js";
+import { CommandPalette, type Command, type ContentHit } from "./nav/CommandPalette.js";
+import { ScriptsView, useAtelierScripts } from "./atelier/ScriptsView.js";
+import { atelierBadge, shouldProbeAtelier } from "./atelier/model.js";
+import { navViews, opsBetaEnabled, type ViewId } from "./nav/views.js";
 import { readJson, writeJson } from "./viewState.js";
-import { ACCOUNT_PATHS, CONNECTORS_PATHS, cleanAccountUrl, readBillingReturn, type BillingReturn } from "./account/links.js";
+import { ACCOUNT_PATHS, CONNECTORS_PATHS, cleanAccountUrl, forgetHouseholdInvite, readBillingReturn, recallHouseholdInvite, type BillingReturn } from "./account/links.js";
 import { capability, listedCapability, off } from "./capabilities.js";
 import { Icon } from "./icons.js";
 import { KnockIndicator } from "./knock/KnockIndicator.js";
 import { PresenceMenu } from "./presence/PresenceMenu.js";
 import { onKnock, playYes, stopKnock } from "./knock/controller.js";
 import { KnockOrb } from "./voice/KnockOrb.js";
+import { LangOffer } from "./account/LangOffer.js";
+import { ReopenBanner } from "./lokkal/ReopenBanner.js";
 import { flashKnockOrb } from "./voice/orbState.js";
 import { Welcome } from "./welcome/Welcome.js";
 import { h as hhText } from "./household/model.js";
@@ -127,7 +141,7 @@ export function App(): React.ReactElement {
     history.replaceState(history.state, "", cleanAccountUrl(location.search, location.hash));
   }, [accountLink, billingReturn, connectorsLink]);
   const [wanted, setTabState] = useState<Tab>(() =>
-    journey ? "learning" : connectorsLink ? "connectors" : accountLink || billingReturn || new URLSearchParams(window.location.search).has("wise") ? "account" : readJson<Tab>("tab", "chat"),
+    journey ? "learning" : firstStepsReturn() ? "chat" : connectorsLink ? "connectors" : accountLink || billingReturn || new URLSearchParams(window.location.search).has("wise") ? "account" : readJson<Tab>("tab", "chat"),
   );
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [crewPulse, setCrewPulse] = useState(false);
@@ -204,14 +218,22 @@ export function App(): React.ReactElement {
   // Conditions modifiées (core `terms_outdated`) : écran bloquant de réacceptation, comptes de nokker.ai seulement
   // (Lokkal n'a pas de conditions de compte). Un noyau d'avant (champ absent) ou une erreur : rien ne bloque.
   const [reaccept, setReaccept] = useState<Lang | null>(null);
+  const [termsChanges, setTermsChanges] = useState<{ lang: Lang; changes: TermsChange[] } | null>(null);
   const [langTick, setLangTick] = useState(0);
   useEffect(() => {
-    if (!store.ready || store.authMode === "local") return;
+    // Machine (local) ou passerelle : pas de compte ici, /v1/account répondrait 403 `account_required` : on ne l'appelle pas.
+    if (!store.ready || store.authMode === "local" || store.authMode === "gateway") return;
     let live = true;
     store.client.getAccount().then(
       (a) => {
         if (!live) return;
-        setReaccept(a.terms_outdated === true ? normLang(a.terms_current?.lang ?? a.lang) : null);
+        // Avec la liste de ce qui change : bandeau non bloquant ; sans elle (noyau d'avant) : écran bloquant comme avant.
+        const outdated = a.terms_outdated === true;
+        const changes = outdated && Array.isArray(a.terms_changes) ? a.terms_changes.filter((c) => c && typeof c.summary === "string" && c.summary) : [];
+        const tl = normLang(a.terms_current?.lang ?? a.lang);
+        setTermsChanges(changes.length ? { lang: tl, changes } : null);
+        setReaccept(outdated && !changes.length ? tl : null);
+        setTermsPending(outdated); // la lecture à voix haute reste refusée tant que les conditions ne sont pas acceptées
         // La langue du compte l'emporte sur celle du navigateur (nouveau navigateur, reconnexion par code) : elle est
         // mémorisée comme à l'onboarding, et la coque se redessine une fois dans cette langue.
         const L = a.lang && a.lang_is_default !== true ? normLang(a.lang) : null; // la langue par défaut du noyau (« fr ») ne l'emporte jamais sur le navigateur
@@ -276,18 +298,37 @@ export function App(): React.ReactElement {
   // X23 : l'onglet Foyer n'existe que si nokker.ai sert les foyers (drapeau `household` ; sinon 404). Le nombre affiché =
   // invitations reçues quand on n'a pas encore de foyer.
   const [householdInvites, setHouseholdInvites] = useState<number | null>(null);
+  const [householdProbed, setHouseholdProbed] = useState(false);
   useEffect(() => {
     if (!store.ready || store.authMode === "local") return;
-    if (off("household")) return setHouseholdInvites(null);
+    if (off("household")) {
+      setHouseholdInvites(null);
+      return setHouseholdProbed(true);
+    }
     let live = true;
     store.client.listReceivedHouseholdInvitations().then(
-      (r) => live && setHouseholdInvites(r.invitations.length),
-      () => live && setHouseholdInvites(null),
+      (r) => live && (setHouseholdInvites(r.invitations.length), setHouseholdProbed(true)),
+      () => live && (setHouseholdInvites(null), setHouseholdProbed(true)),
     );
     return () => {
       live = false;
     };
   }, [store.ready, store.authMode, store.client]);
+  // Lien du mail d'invitation au foyer (`?household=<id>`, gardé au chargement) : une fois connecté, l'onglet Foyer s'ouvre
+  // sur l'invitation reçue ; si le foyer n'est pas servi ici, message neutre.
+  const [hhInvite, setHhInvite] = useState<string | null>(() => recallHouseholdInvite());
+  const endHhInvite = useCallback(() => {
+    forgetHouseholdInvite();
+    setHhInvite(null);
+  }, []);
+  useEffect(() => {
+    if (!hhInvite || !store.ready || !householdProbed) return;
+    if (householdInvites === null) {
+      store.toast(hhText(uiLang(), "inviteGone"), "ok");
+      endHhInvite();
+    } else setTab("household");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hhInvite, store.ready, householdProbed, householdInvites]);
 
   // « Maison » (HOUSE-ROOM §6, flags house_room + household): the view exists only if GET /v1/house answers.
   const [houseOn, setHouseOn] = useState(false);
@@ -312,6 +353,12 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (!store.ready) return;
     let live = true;
+    // Beta éteinte par défaut (VITE_NOKKER_OPS_BETA) : aucune sonde, les deux vues restent absentes.
+    if (!opsBetaEnabled()) {
+      setLiveIncidents(null);
+      setPlanOn(false);
+      return;
+    }
     // `operate` / `plan` : une capacité absente (noyau d'avant) garde la sonde ; connue et vraie, le compte reste lu.
     if (capability("operate") === false) setLiveIncidents(null);
     else
@@ -382,21 +429,26 @@ export function App(): React.ReactElement {
     };
   }, [store.ready, store.authMode, store.client]);
 
+  // Atelier (L5, docs/ATELIER.md) : sur la machine Lokkal seulement, si le noyau sert GET /v1/local/atelier/scripts (sinon 404 : vue absente).
+  const atelier = useAtelierScripts(store.client, store.ready && !off("local") && shouldProbeAtelier(store.authMode === "local", capability("atelier")));
   // §7.28 : Code si le noyau sert les sessions de code d'un compte (drapeau `code.enabled` ; sinon 404, onglet absent).
   const [codeOn, setCodeOn] = useState(false);
+  const codeOnRef = useRef(false);
+  codeOnRef.current = codeOn;
   useEffect(() => {
     if (!store.ready || store.authMode === "local") return;
     const code = capability("code");
     if (code !== null) return setCodeOn(code);
+    if (codeOnRef.current) return; // déjà là : la re-sonde de la reconnexion du bus ne sert qu'à un « inconnu »
     let live = true;
-    store.client.listCodeSessions().then(
-      () => live && setCodeOn(true),
-      () => live && setCodeOn(false),
-    );
+    // Reprise bornée (code/probe.ts) : une erreur passagère ne cache plus la vue Code jusqu'au rechargement ; « inconnu » ne change rien.
+    void probeCodeSessions(() => store.client.listCodeSessions(), { live: () => live }).then((r) => {
+      if (live && r !== "unknown") setCodeOn(r === "present");
+    });
     return () => {
       live = false;
     };
-  }, [store.ready, store.authMode, store.client]);
+  }, [store.ready, store.authMode, store.client, store.busEpoch]);
 
   useEffect(() => {
     if (!store.crewPulse) return;
@@ -424,6 +476,7 @@ export function App(): React.ReactElement {
       house: houseOn,
       folder: folderOn,
       accord: accordOn,
+      atelier: atelier.scripts ? atelierBadge(atelier.scripts) : null,
     },
     {
       team: tr("Team"),
@@ -437,6 +490,8 @@ export function App(): React.ReactElement {
       house: tr("Home"),
       folder: tr("Folder"),
       devices: tr("Devices"),
+      scripts: tr("Scripts"),
+      scriptsWaiting: (n, k) => (n === 1 ? tr("1 script, it needs you") : k === 1 ? tr("{0} scripts, 1 of them needs you", n) : tr("{0} scripts, {1} of them need you", n, k)),
     },
   );
   // Une vue mémorisée dont le drapeau n'est pas (ou pas encore) servi : le chat, jusqu'à ce que sa sonde réponde.
@@ -475,6 +530,81 @@ export function App(): React.ReactElement {
       if (fromLink) go();
       else closeDrawer(false, go);
     } else store.toast(tr("{0} is offline: only the title and state of this session are known here.", m.name));
+  };
+  // « Aller à la session » d'une notification d'une machine : ouvre le fil sur la machine (comme depuis le tiroir).
+  const openRemoteRef = useRef(openRemote);
+  openRemoteRef.current = openRemote;
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const d = (e as CustomEvent<{ origin: string; id: string }>).detail;
+      if (d) openRemoteRef.current(d.origin, d.id, true);
+    };
+    window.addEventListener(OPEN_REMOTE_EVENT, on);
+    return () => window.removeEventListener(OPEN_REMOTE_EVENT, on);
+  }, []);
+  // Renommer (PATCH du titre) sur le client de l'origine : cloud ou passerelle de la machine ; le noyau décide (403 si non permis).
+  const renameSession = async (origin: string, id: string, title: string): Promise<void> => {
+    try {
+      if (origin === CLOUD) await store.client.patchThread(id, { title });
+      else {
+        const m = origins.machines.find((x) => x.machine_id === origin);
+        if (!m) return void store.toast(tr("Machine not found."), "error");
+        await (await origins.clientFor(m)).patchThread(id, { title });
+        origins.refresh();
+      }
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+  // Fils masqués (capacité `thread_hidden`) : relus par `?hidden=1`, jamais supprimés ; « Masquer » et « Afficher à nouveau » rafraîchissent les deux listes.
+  const canHide = capability("thread_hidden") === true;
+  const [hiddenThreads, setHiddenThreads] = useState<Thread[]>([]);
+  const loadHidden = useCallback(async (): Promise<void> => {
+    if (!canHide) return void setHiddenThreads([]);
+    try {
+      // `?hidden=1` rend les masqués EN PLUS des autres fils : on ne garde que ceux que le noyau dit masqués.
+      setHiddenThreads(onlyHidden(await store.client.listThreads({ hidden: true })));
+    } catch {
+      /* la liste des masqués est un confort : une erreur n'empêche rien */
+    }
+  }, [canHide, store.client]);
+  useEffect(() => {
+    void loadHidden();
+  }, [loadHidden, store.threads.length]);
+  const hideSession = async (id: string, hidden: boolean): Promise<void> => {
+    try {
+      await store.client.setThreadHidden(id, hidden);
+      await store.refreshThreads();
+      await loadHidden();
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+  // Épingler / désépingler (capacité `thread_pin`, fils du cloud).
+  const pinSession = async (origin: string, id: string, pinned: boolean): Promise<void> => {
+    if (origin !== CLOUD) return;
+    try {
+      await store.client.patchThread(id, { pinned });
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+  // Nouvelle session sur la machine CHOISIE (jamais dans le cloud par défaut) : créée par le client de sa passerelle, puis ouverte.
+  const createOn = async (origin: string, title: string): Promise<void> => {
+    const m = origins.machines.find((x) => x.machine_id === origin);
+    if (!m) return void store.toast(tr("Machine not found."), "error");
+    if (!m.online) return void store.toast(tr("{0} is offline: the session was not created.", m.name), "error");
+    try {
+      const c = await origins.clientFor(m);
+      const t = await c.createThread(title);
+      origins.refresh();
+      closeDrawer(false, () => {
+        setTab("chat");
+        store.selectRemote(origin, t, c);
+      });
+    } catch {
+      store.toast(tr("{0} did not answer.", m.name), "error");
+    }
   };
   // Copie en miroir d'un fil Lokkal (lecture seule) : pas de composeur ; « Continuer dans le cloud » ouvre un nouveau fil
   // cloud amorcé par la copie (côté serveur, `seed_from`).
@@ -575,6 +705,7 @@ export function App(): React.ReactElement {
         origins: origins.origins,
         search: origins.search,
         onOpenRemote: (row) => openRemote(row.origin, row.id),
+        onCreateOn: createOn,
         current: store.current ? { origin: store.currentOrigin, id: store.current.id } : null,
       }
     : undefined;
@@ -599,7 +730,7 @@ export function App(): React.ReactElement {
       playYes();
       flashKnockOrb();
       openView("chat");
-      toast(tr("Knock knock knock"));
+      toast(tr("Type your message"));
       requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("nk-composer")?.focus()));
     });
   }, [shell, openView, toast]);
@@ -618,6 +749,46 @@ export function App(): React.ReactElement {
       live = false;
     };
   }, [store.ready, store.client]);
+  // Premiers pas (noyau : drapeau `first_steps`, 404 sinon : aucune entrée). Relu au retour dans l'app (Telegram, OAuth).
+  const [firstSteps, setFirstSteps] = useState<FirstStepsView | null>(null);
+  const loadFirstSteps = useCallback(() => {
+    if (!store.ready) return;
+    store.client.getFirstSteps().then(setFirstSteps, () => setFirstSteps(null));
+  }, [store.ready, store.client]);
+  useEffect(() => {
+    loadFirstSteps();
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") loadFirstSteps();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const off = onFirstStepsPoke(loadFirstSteps);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      off();
+    };
+  }, [loadFirstSteps]);
+  // Retour dans le fil Premiers pas (changement de vue ou de fil) : relecture ; puis toutes les POLL_MS tant qu'il reste une étape à faire.
+  const fsShown = !!firstSteps && tab === "chat" && store.current?.id === firstSteps.thread_id;
+  useEffect(() => {
+    if (!fsShown) return;
+    loadFirstSteps();
+  }, [fsShown, loadFirstSteps]);
+  const fsPoll = shouldPoll(fsShown, firstSteps?.steps);
+  useEffect(() => {
+    if (!fsPoll) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") loadFirstSteps();
+    }, POLL_MS);
+    return () => window.clearInterval(id);
+  }, [fsPoll, loadFirstSteps]);
+  // Retour d'un fournisseur avec `?return=first_steps` : on revient sur le fil Premiers pas, une fois.
+  useEffect(() => {
+    if (firstSteps && takeFirstStepsReturn()) {
+      setTab("chat");
+      store.selectThread(firstSteps.thread_id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstSteps?.thread_id]);
   const openGuide = useCallback((q = "") => setGuide((g) => ({ q, n: (g?.n ?? 0) + 1 })), []);
   const guideCommand = useCallback(
     (text: string): boolean => {
@@ -686,15 +857,34 @@ export function App(): React.ReactElement {
     ...(tab === "chat" && !narrow && store.bubbles.length > 1 ? [{ id: "a-arrange", group: tr("Actions"), label: tr("Arrange the bubbles"), icon: "crew" as const, run: () => setArrangeTick((n) => n + 1) }] : []),
   ];
 
+  // Ctrl K : les passages trouvés DANS les fils (cloud, et machines quand la liste unique est en service).
+  const searchContent = async (q: string): Promise<ContentHit[]> => {
+    const rows = originsOn
+      ? (await origins.search(q)).rows
+      : (await store.client.searchThreads(q)).results.map((r) => ({ ...r, origin: CLOUD, originName: CLOUD }));
+    return rows.slice(0, 8).map((r) => ({
+      threadId: r.origin === CLOUD ? r.thread_id : `${r.origin}/${r.thread_id}`,
+      title: (r.title || tr("Untitled session")) + (r.origin === CLOUD ? "" : ` · ${r.originName}`),
+      snippet: r.snippet || undefined,
+      run: () => {
+        if (r.origin === CLOUD) {
+          store.selectThread(r.thread_id);
+          openView("chat");
+        } else openRemote(r.origin, r.thread_id);
+      },
+    }));
+  };
+
   if (store.accountGone) return <DeletingScreen lang={uiLang()} />;
   const modeAt = store.ready ? modeTarget(store.current?.id, store.current ? store.codeSessions[store.current.id] : undefined, store.authMode === "local") : null;
   if (store.access !== "ready") {
     return <Welcome {...store} lang={uiLang()} />;
   }
-  if (reaccept !== null) return <TermsReaccept client={store.client} lang={reaccept} onDone={() => setReaccept(null)} />;
+  if (reaccept !== null) return <TermsReaccept client={store.client} lang={reaccept} onDone={() => { setReaccept(null); setTermsPending(false); }} />;
 
   return (
     <StoreContext.Provider value={store}>
+      <OriginNameContext.Provider value={store.currentOrigin !== "cloud" ? origins.origins.find((o) => o.id === store.currentOrigin)?.name ?? null : null}>
       <div key={langTick} className={`app ${narrow ? "narrow" : ""} ${narrow && drawerOpen ? "drawer-open" : ""}`}>
         <a href="#nk-composer" className="skip">
           {tr("Skip to message")}
@@ -719,8 +909,13 @@ export function App(): React.ReactElement {
             })
           }
           onCreate={(t) => closeDrawer(false, () => void store.createThread(t))}
+          onRename={renameSession}
+          {...(capability("thread_pin") === true ? { onPin: pinSession } : {})}
+          automates={capability("thread_automate") === true}
+          {...(canHide ? { onHide: hideSession, hiddenThreads } : {})}
           onDelete={(id) => void store.deleteThread(id)}
           codeSessions={store.codeSessions}
+          toReopen={store.toReopen}
           roots={store.localRoots}
           onCreateCode={store.localRoots !== null ? async (cwd) => {
             closeDrawer();
@@ -750,6 +945,7 @@ export function App(): React.ReactElement {
           </button>
         ) : null}
         <main className="main">
+          {termsChanges ? <TermsBanner client={store.client} lang={uiLang()} termsLang={termsChanges.lang} changes={termsChanges.changes} onDone={() => { setTermsChanges(null); setTermsPending(false); }} /> : null}
           <header className={`topbar ${tab === "chat" && store.current?.working ? "working" : ""}`}>
             {tab !== "chat" ? (
               <button type="button" className="back-chat" onClick={() => openView("chat")} aria-label={tr("Back to the chat: {0}", store.current?.title ?? tr("Chat"))} title={tr("Back to the chat: {0}", store.current?.title ?? tr("Chat"))}>
@@ -765,13 +961,20 @@ export function App(): React.ReactElement {
                     <span className="origin-pill topbar-origin" data-current-origin={store.currentOrigin}>
                       {origins.origins.find((o) => o.id === store.currentOrigin)?.name ?? store.currentOrigin}
                     </span>
+                  ) : origins.origins.length > 0 && store.current ? (
+                    // Avec au moins une machine liée, on dit TOUJOURS où tourne la session (le cloud aussi).
+                    <span className="origin-pill topbar-origin" data-current-origin="cloud">
+                      {tr("cloud")}
+                    </span>
                   ) : null}
                   {store.current && store.codeSessions[store.current.id] ? (
                     <span className="topbar-cwd mono" title={store.codeSessions[store.current.id]}>
                       {store.codeSessions[store.current.id]}
                     </span>
                   ) : null}
+                  {store.current && store.toReopen[store.current.id] ? <span className="origin-pill reopen-pill" data-to-reopen>{tr("to reopen")}</span> : null}
                   {store.current?.working ? <span className="live-label">{tr("working")}</span> : null}
+                  <TierPicker />
                 </>
               ) : (
                 <h1 className="topbar-title topbar-view">{viewInfo?.label ?? ""}</h1>
@@ -829,12 +1032,18 @@ export function App(): React.ReactElement {
                 </p>
               ) : null}
               {narrow ? <BubbleLayer inline onDropTarget={onDropTarget} /> : null}
+              <ReopenBanner />
               {modeAt ? <SessionModeBar key={modeAt.threadId} client={store.client} target={modeAt} onEvent={store.onCodeEvent} onSend={(t) => void store.send(t, [])} toast={store.toast} compact={narrow} working={!!store.current?.working} /> : null}
+              {firstSteps && store.current?.id === firstSteps.thread_id ? (
+                <FirstStepsPanel client={store.client} lang={uiLang()} view={firstSteps} served={views.map((v) => v.id)} onChanged={loadFirstSteps} onOpenView={(v) => openView(v as ViewId)} />
+              ) : null}
               <Chat
                 title={store.current?.title ?? ""}
                 messages={store.messages}
                 streaming={store.streaming}
                 live={store.live}
+                liveThinking={store.liveThinking}
+                ownThinking={store.ownThinking}
                 startedMessage={store.startedMessage}
                 sending={store.sending}
                 onSend={(t, images, texts, opts) => store.send(t, images, texts, opts)}
@@ -852,6 +1061,7 @@ export function App(): React.ReactElement {
                 costTotals={store.costTotals}
                 writing={[...store.liveInputs.values()].filter((w) => w.threadId === store.current?.id)}
                 hookNotice={store.current ? (store.hookNotices[store.current.id] ?? null) : null}
+                refusalNotice={store.current ? (store.refusalNotices[store.current.id] ?? null) : null}
                 onTrustHooks={store.authMode === "local" && store.current ? () => void store.trustHooks(store.current!.id) : undefined}
                 empty={(fill) => (
                   <FirstSteps
@@ -891,7 +1101,7 @@ export function App(): React.ReactElement {
           ) : store.ready && tab === "team" && teamInvites !== null ? (
             <TeamTab client={store.client} toast={store.toast} onInvitations={setTeamInvites} />
           ) : store.ready && tab === "household" && householdInvites !== null ? (
-            <HouseholdTab client={store.client} lang={uiLang()} toast={store.toast} signDecision={store.signDecision ?? null} onReceived={setHouseholdInvites} />
+            <HouseholdTab client={store.client} lang={uiLang()} toast={store.toast} signDecision={store.signDecision ?? null} onReceived={setHouseholdInvites} focusInvite={hhInvite} onFocusDone={endHhInvite} />
           ) : store.ready && tab === "packs" && packsOn ? (
             <PacksTab
               client={store.client}
@@ -922,6 +1132,8 @@ export function App(): React.ReactElement {
             />
           ) : store.ready && tab === "folder" && folderOn && store.authMode === "local" ? (
             <FolderView client={store.client} />
+          ) : store.ready && tab === "scripts" && atelier.scripts && store.authMode === "local" ? (
+            <ScriptsView client={store.client} scripts={atelier.scripts} reload={atelier.reload} />
           ) : store.ready && tab === "devices" && accordOn && store.authMode === "local" ? (
             <AccordDevices client={store.client} toast={store.toast} />
           ) : store.ready && tab === "machine" && store.authMode === "local" ? (
@@ -947,7 +1159,8 @@ export function App(): React.ReactElement {
               onSignOut={store.authMode === "device-key" || store.authMode === "passkey" ? store.forgetDeviceAndRetry : undefined}
               signDecision={store.signDecision ?? null}
               billingReturn={billingReturn}
-              canSetLang={store.authMode !== "local"}
+              canSetLang={store.authMode !== "local" && store.authMode !== "gateway"}
+              noAccount={store.authMode === "local" || store.authMode === "gateway"}
             />
           ) : store.ready && tab === "connectors" ? (
             <ConnectorsTab client={store.client} lang={uiLang()} />
@@ -965,6 +1178,7 @@ export function App(): React.ReactElement {
               void store.createThread(title);
               openView("chat");
             }}
+            searchContent={searchContent}
           />
         ) : null}
         {showMeEnabled() && tab === "chat" ? <ShowMeOverlay /> : null}
@@ -989,6 +1203,7 @@ export function App(): React.ReactElement {
         {store.ready ? <ThreeDSDock client={store.client} rev={store.payAgentRev} signDecision={store.authMode === "passkey" ? (store.signDecision ?? null) : null} /> : null}
         {store.ready ? <PayPromptDock client={store.client} rev={store.payAgentRev} /> : null}
         <KnockOrb />
+        {store.ready && store.authMode !== null && store.authMode !== "local" && store.authMode !== "gateway" && store.authMode !== "demo" ? <LangOffer client={store.client} /> : null}
         <div className="toasts" aria-live="polite">
           {store.toasts.map((t) => (
             <div key={t.id} className={`toast ${t.tone ?? ""}`}>
@@ -997,6 +1212,7 @@ export function App(): React.ReactElement {
           ))}
         </div>
       </div>
+      </OriginNameContext.Provider>
     </StoreContext.Provider>
   );
 }

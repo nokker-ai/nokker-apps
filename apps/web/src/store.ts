@@ -2,18 +2,22 @@
  * État applicatif du client web, branché sur le SDK (BUBBLES.md) : fils, messages du fil courant, bulles
  * visibles (fil courant + notify sans fil + bulles partagées), agents (Crew), flux d'événements §6.
  */
+import { OPEN_REMOTE_EVENT } from "./notify/model.js";
+import { mirrorOf } from "./sessions/origins.js";
+import { taskCodeFeed } from "./atelier/taskCode.js";
 import { deletionGranted } from "./account/lifecycle.js";
 import { messageContent } from "./composer/images.js";
-import { userErrorText } from "./errors/userError.js";
+import { sendFailureText, userErrorText } from "./errors/userError.js";
 import { visibleBubbles } from "./bubbles/visible.js";
 import { agentEventText, refusalText } from "./payments/model.js";
-import { applyLiveInputEvent, formatCostLine, type LiveInputs } from "@nokker-apps/sdk";
+import { applyLiveInputEvent, formatCostLine, isSessionThread, type LiveInputs } from "@nokker-apps/sdk";
 import { chfOnly } from "./account/cost.js";
-import { loadCapabilities, off as offCap } from "./capabilities.js";
+import { capability, loadCapabilities, off as offCap } from "./capabilities.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   NokkerApiError,
   applyBubbleEvent,
+  isClosedTask,
   type Agent,
   type AgentRun,
   type Approval,
@@ -35,9 +39,15 @@ import { DeviceNotApprovedError, forgetDevice, isMockServer, lokkalWithoutKey, r
 import { knock, loadSignaturePrefs, saveSignaturePrefs } from "./sound.js";
 import { readJson, writeJson } from "./viewState.js";
 import { shellLang, tr } from "./i18n/index.js";
+import { refusalLabel } from "./refusalNotice.js";
 import { loadAgents, loadMembers, loadOpenNotifications, type Member } from "./extensions.js";
-import { applyChatChunk, isQuotaError, parseTurnId, type TextAttachment, type RedactionMeta } from "@nokker-apps/sdk";
+import { applyChatChunk, isQuotaError, parseTurnId, type TextAttachment, type RedactionMeta, type LocalSessionSummary, type FileAttachment } from "@nokker-apps/sdk";
 import { cwdByThread, mergeLocalSessions } from "./lokkal/sessions.js";
+import { bubbleClientOf } from "./sessions/frameClient.js";
+import { skippedText } from "./attachments/skipped.js";
+import { applyLiveEvent, shouldIgnoreLive, type LiveTurn } from "./live/turnLive.js";
+import { applySshEvent, applySshRead, readSshSession, sshCloseErrorText, type SshWindows } from "./ssh/window.js";
+import { registryAlert, reopenErrorText, toReopenIds } from "./lokkal/reopen.js";
 import { threadUrl } from "./nav/history.js";
 import { isNetworkError, loadThread as cachedThread, loadThreads as cachedThreads, saveThread as keepThread, saveThreads as keepThreads } from "./offline/cache.js";
 
@@ -57,6 +67,8 @@ export type Access = "booting" | "signed-out" | "lokkal-no-key" | "error" | "dev
 
 export interface NokkerStore {
   client: NokkerClient;
+  /** Client qui sert le fil OUVERT : celui de la passerelle de la machine pour un fil de machine, sinon `client`. Les cadres signés d'aperçu (cast, écran) se demandent à LUI (le cloud n'a pas ces routes : 404). */
+  bubbleClient?: NokkerClient;
   status: string;
   ready: boolean;
   /** Hors ligne : on montre la copie gardée dans l'appareil, prise à cette date (ms) ; `null` en ligne (W6). */
@@ -90,6 +102,12 @@ export interface NokkerStore {
   /** Réponse d'un tour lancé ailleurs (ask, action de bulle → 202), reçue par `turn.delta` sur /v1/events et
    * affichée tant que `GET /v1/threads/{id}` ne la porte pas encore. */
   live: { turn_id: string; text: string } | null;
+  /** Compteur des reconnexions du bus (re-sonde de la vue Code). */
+  busEpoch: number;
+  /** « Réfléchit… » d'un tour lancé ailleurs (`turn.thinking` de /v1/events) sur le fil ouvert ; jamais le contenu de la réflexion. */
+  liveThinking: boolean;
+  /** Signal `nokker.thinking` du SSE du tour que CE web envoie (`null` : le noyau n'en envoie pas, comportement d'avant). */
+  ownThinking: "start" | "end" | null;
   /** Message envoyé depuis un AUTRE client, reçu par `turn.started` : affiché dès le début du tour, remplacé par l'historique à la fin. */
   startedMessage: { turn_id: string; text: string; truncated: boolean } | null;
   /** Fils qui ont répondu pendant qu'on était ailleurs (compteur client : `unread` vaut 0 côté noyau P1). */
@@ -111,8 +129,14 @@ export interface NokkerStore {
   liveInputs: LiveInputs;
   /** X3 : hooks du dépôt pas encore de confiance, par fil (`hook.untrusted`). */
   hookNotices: Record<string, { sha256: string; count: number; notice: string }>;
+  /** Libellé du dernier refus d'office d'un appel d'outil (`tool.result` refusé portant `reason_label`), par fil : ligne durable jusqu'au tour suivant. */
+  refusalNotices: Record<string, string>;
   /** Cartes fortes déposées chez nokker.ai (`approval.forwarded`) : elles attendent le téléphone, pas le terminal. */
   forwardedApprovals: ReadonlySet<string>;
+  /** Fenêtres de diagnostic ssh ouvertes par fil (événement `ssh.session`) ; vide sans le drapeau du noyau. */
+  sshWindows: SshWindows;
+  /** « Fermer » : `POST …/ssh-session/close` ; rend `true` si la fenêtre est fermée (ou n'existait plus), sinon montre l'erreur. */
+  closeSshWindow(threadId: string): Promise<boolean>;
   /** X18 : change à chaque `incident.updated` / `plan.*` — les onglets Incidents et Plan relisent. */
   opsTick: number;
   trustHooks(threadId: string): Promise<void>;
@@ -138,6 +162,12 @@ export interface NokkerStore {
   codeSessions: Record<string, string>;
   /** Racines où une session de code peut s'ouvrir ; `null` hors Lokkal (pas de « + session de code »). */
   localRoots: string[] | null;
+  /** Sessions de code à rouvrir après un redémarrage du noyau (capacité `local_sessions_restore`) ; `{}` sans elle. */
+  toReopen: Record<string, true>;
+  /** Le registre des sessions est illisible : les fils non rouverts n'ont plus d'outils. */
+  registryUnreadable: boolean;
+  /** Rouvre la session de code `threadId` (POST avec le dossier reçu) puis relit l'état ; toast d'erreur sinon. */
+  reopenCodeSession(threadId: string): Promise<void>;
   /** Ouvre une session de code sur `cwd` puis bascule sur son fil ; lève l'erreur du noyau (403 : hors racine). */
   createCodeSession(cwd: string): Promise<void>;
   /** Fil demandé par l'URL (`#/t/<id>`) et introuvable : rien n'est envoyé ailleurs, l'écran le dit. */
@@ -146,7 +176,7 @@ export interface NokkerStore {
   /** `images` : `data:` des images jointes (X7) ; le message part alors en parties texte + image. */
   /** `false` when the message could not be sent (the composer puts it back). */
   /** `texts` : pièces texte reconnues sur l'appareil (P9 : OCR, transcription, dictée). */
-  send(text: string, images?: string[], texts?: TextAttachment[], opts?: { redaction?: RedactionMeta }): Promise<boolean>;
+  send(text: string, images?: string[], texts?: TextAttachment[], opts?: { redaction?: RedactionMeta; files?: FileAttachment[] }): Promise<boolean>;
   closeBubble(b: Bubble): Promise<void>;
   transfer(b: Bubble, toThread: string, mode: TransferMode): Promise<void>;
   share(b: Bubble, req: ShareRequest): Promise<void>;
@@ -204,6 +234,8 @@ export function useNokker(): NokkerStore {
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [codeSessions, setCodeSessions] = useState<Record<string, string>>({});
   const [localRoots, setLocalRoots] = useState<string[] | null>(null);
+  const [toReopen, setToReopen] = useState<Record<string, true>>({});
+  const [registryUnreadable, setRegistryUnreadable] = useState(false);
   const [missingThread, setMissingThread] = useState<string | null>(null);
   const codeSessionsRef = useRef<Record<string, string>>({});
   /** Sessions de code créées ici et sans tour : le hub ne les connaît pas, on ne demande pas leur fil (pas de 404 au chargement). */
@@ -225,7 +257,9 @@ export function useNokker(): NokkerStore {
   const [turnNotices, setTurnNotices] = useState<Record<string, string>>({});
   const [liveInputs, setLiveInputs] = useState<LiveInputs>(() => new Map());
   const [hookNotices, setHookNotices] = useState<Record<string, { sha256: string; count: number; notice: string }>>({});
+  const [refusalNotices, setRefusalNotices] = useState<Record<string, string>>({});
   const [forwardedApprovals, setForwardedApprovals] = useState<ReadonlySet<string>>(() => new Set());
+  const [sshWindows, setSshWindows] = useState<SshWindows>({});
   const [opsTick, setOpsTick] = useState(0);
   const [costTotals, setCostTotals] = useState<{ session: string | null; day: string } | null>(null);
   // X2 : totaux relus sur la route du noyau (aucun montant recalculé ici) ; absente (hébergé, mock ancien) = pas d'encart.
@@ -246,7 +280,19 @@ export function useNokker(): NokkerStore {
     if (ready) void refreshCost(currentId);
   }, [ready, currentId, refreshCost]);
   const [members, setMembers] = useState<Member[]>([]);
-  const [live, setLive] = useState<{ turn_id: string; text: string } | null>(null);
+  const [live, setLiveState] = useState<{ turn_id: string; text: string } | null>(null);
+  const [busEpoch, setBusEpoch] = useState(0);
+  const liveTurnRef = useRef<LiveTurn | null>(null);
+  const [liveThinking, setLiveThinking] = useState(false);
+  const [ownThinking, setOwnThinking] = useState<"start" | "end" | null>(null);
+  // Toute remise à zéro du direct (`setLive(null)`) oublie aussi le tour recollé : un rejeu ne le ressuscite pas.
+  const setLive = useCallback((v: { turn_id: string; text: string } | null) => {
+    if (v === null) {
+      liveTurnRef.current = null;
+      setLiveThinking(false);
+    }
+    setLiveState(v);
+  }, []);
   const [startedMessage, setStartedMessage] = useState<{ turn_id: string; text: string; truncated: boolean } | null>(null);
   const [unseen, setUnseen] = useState<Record<string, number>>({});
   /** Dernière réponse reçue par fil (`turn.delta` est unique par tour côté noyau P1). */
@@ -264,6 +310,44 @@ export function useNokker(): NokkerStore {
   const doneTurnsRef = useRef(new Set<string>());
   const signatureRef = useRef(signature);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Liste des fils, lue par les gestionnaires d'événements (qui ne se recréent pas à chaque rendu).
+  const threadsRef = useRef<Thread[]>([]);
+  threadsRef.current = threads;
+  // Fils inconnus signalés par un événement, relus au plus une fois par 1,5 s ; un fil que le noyau ne liste pas est oublié 60 s
+  // (sinon chaque événement d'un sous-agent relancerait une lecture).
+  const listReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlisted = useRef(new Map<string, number>());
+  const pendingUnknown = useRef(new Set<string>());
+  const scheduleListReload = useCallback(
+    (id: string) => {
+      const seen = unlisted.current.get(id);
+      if (seen !== undefined && Date.now() - seen < 60_000) return;
+      pendingUnknown.current.add(id);
+      if (listReloadTimer.current) return;
+      listReloadTimer.current = setTimeout(() => {
+        listReloadTimer.current = null;
+        const asked = [...pendingUnknown.current];
+        pendingUnknown.current.clear();
+        void (async () => {
+          try {
+            const l = await client.listThreads();
+            let merged = l;
+            if (lokkalRef.current) {
+              const { sessions, registry } = await client.listLocalSessionsAndRoots().catch(() => ({ sessions: [], registry: undefined }));
+              applyReopen(sessions, registry);
+              if (sessions.length) setCodeSessions(cwdByThread(sessions));
+              merged = mergeLocalSessions(l, sessions, lokkalRef.current.user, new Date().toISOString());
+            }
+            setThreads(sortThreads(merged));
+            for (const id2 of asked) if (!merged.some((t) => t.id === id2)) unlisted.current.set(id2, Date.now());
+          } catch {
+            /* la prochaine mise à jour relira */
+          }
+        })();
+      }, 1500);
+    },
+    [client],
+  );
   const toastSeq = useRef(0);
   currentRef.current = currentId;
   signatureRef.current = signature;
@@ -289,6 +373,8 @@ export function useNokker(): NokkerStore {
 
   const loadThread = useCallback(
     async (id: string, withBubbles: boolean) => {
+      // Fenêtre de diagnostic ssh : relue à l'ouverture du fil ET à la reconnexion du bus (loadThread y repasse) ; 404 = fonction éteinte : rien.
+      void readSshSession(clientOf(id), id).then((w) => setSshWindows((cur) => applySshRead(cur, id, w)));
       let view: Awaited<ReturnType<NokkerClient["getThread"]>>;
       if (freshCodeRef.current.has(id)) {
         if (currentRef.current === id) {
@@ -345,7 +431,19 @@ export function useNokker(): NokkerStore {
       else setThreads((list) => sortThreads(list.some((t) => t.id === id) ? list.map((t) => (t.id === id ? view.thread : t)) : [...list, view.thread]));
       if (withBubbles) {
         // Les notify sans fil suivent l'utilisateur d'un fil à l'autre.
-        setBubbles((cur) => [...cur.filter((b) => b.thread_id === null && !b.closed_at), ...view.bubbles]);
+        // Les `task` fermées du fil (relire étapes et code) survivent au rechargement de la vue ; les autres bulles fermées n'y sont pas.
+        setBubbles((cur) => [...cur.filter((b) => (b.thread_id === null && !b.closed_at) || (isClosedTask(b) && b.thread_id === id && !view.bubbles.some((v) => v.id === b.id))), ...view.bubbles]);
+        // Une seule relecture des task fermées par fil et par session ; ensuite l'événement `bubble.closed` suffit.
+        if (!closedTasksLoaded.current.has(id)) {
+          closedTasksLoaded.current.add(id);
+          clientOf(id).listBubbles(id, { includeClosed: true }).then(
+            (all) => {
+              const closed = all.filter(isClosedTask);
+              if (closed.length) setBubbles((cur) => [...cur, ...closed.filter((c) => !cur.some((x) => x.id === c.id))]);
+            },
+            () => closedTasksLoaded.current.delete(id),
+          );
+        }
       }
     },
     [clientOf],
@@ -383,6 +481,7 @@ export function useNokker(): NokkerStore {
     [loadThread],
   );
 
+  const closedTasksLoaded = useRef(new Set<string>());
   const codeListeners = useRef(new Set<(e: NokkerEvent) => void>());
   const onCodeEvent = useCallback((fn: (e: NokkerEvent) => void) => {
     codeListeners.current.add(fn);
@@ -397,11 +496,23 @@ export function useNokker(): NokkerStore {
       if (e.type === "tool.input.delta" || e.type === "tool.result" || e.type === "turn.done") setLiveInputs((l) => applyLiveInputEvent(l, e));
       switch (e.type) {
         case "thread.updated":
-          setThreads((list) => sortThreads(list.some((t) => t.id === e.thread.id) ? list.map((t) => (t.id === e.thread.id ? e.thread : t)) : [...list, e.thread]));
+          // Un fil CONNU se met à jour en place. Un fil inconnu n'est PAS ajouté à la liste sur la foi de l'événement : le noyau
+          // émet aussi des événements pour des fils qu'il ne liste pas (sous-agents `<fil>/sa-…`, copies, passages d'agent) et
+          // chacun faisait une ligne de plus dans la barre latérale jusqu'au rechargement. On relit la liste (le noyau décide).
+          if (threadsRef.current.some((t) => t.id === e.thread.id)) setThreads((list) => sortThreads(list.map((t) => (t.id === e.thread.id ? e.thread : t))));
+          else if (isSessionThread(e.thread)) scheduleListReload(e.thread.id);
           if (e.thread.id === currentRef.current) scheduleRefresh();
+          return;
+        case "thread.tier":
+          // Le choix de palier d'un fil a changé (cet onglet ou un autre) : mis à jour en place ; relecture du fil ouvert (raison, paliers permis).
+          setThreads((list) => list.map((t) => (t.id === e.thread_id ? { ...t, tier_choice: e.tier_choice } : t)));
+          if (e.thread_id === currentRef.current) scheduleRefresh();
           return;
         case "thread.deleted":
           dropThread(e.thread_id);
+          return;
+        case "task.code":
+          taskCodeFeed(e);
           return;
         case "bubble.created":
         case "bubble.updated":
@@ -415,12 +526,8 @@ export function useNokker(): NokkerStore {
           });
           return;
         case "attachment.skipped":
-          toast(
-            e.count === 1
-              ? tr("This turn's model cannot read images: yours was replaced by a note.")
-              : tr("This turn's model cannot read images: the {0} images were replaced by a note.", e.count),
-            "error",
-          );
+          // Un événement PAR raison : un tour mixte en émet deux, chacun a son toast (jamais l'un à la place de l'autre).
+          toast(skippedText(e.reason, e.count, shellLang()), "error");
           return;
         case "incident.updated":
         case "plan.card.updated":
@@ -430,6 +537,16 @@ export function useNokker(): NokkerStore {
           return;
         case "approval.forwarded":
           setForwardedApprovals((cur) => (cur.has(e.approval_id) ? cur : new Set(cur).add(e.approval_id)));
+          return;
+        case "ssh.session":
+          setSshWindows((w) => applySshEvent(w, e));
+          return;
+        case "tool.result":
+          // Refus d'office (aucune carte) : le libellé du NOYAU pour la personne, tel quel ; sans `reason_label`, rien de changé (jamais le code de règle ni le texte pour le modèle).
+          {
+            const label = refusalLabel(e);
+            if (label) setRefusalNotices((r) => (r[e.thread_id] === label ? r : { ...r, [e.thread_id]: label }));
+          }
           return;
         case "hook.untrusted":
           setHookNotices((h) => ({ ...h, [e.thread_id]: { sha256: e.sha256, count: e.count, notice: e.notice } }));
@@ -459,16 +576,32 @@ export function useNokker(): NokkerStore {
           window.dispatchEvent(new CustomEvent("nokker:device-request", { detail: e }));
           break;
         case "turn.started":
+          setRefusalNotices((r) => (e.thread_id in r ? Object.fromEntries(Object.entries(r).filter(([k]) => k !== e.thread_id)) : r));
           // Un tour lancé AILLEURS (autre client, CLI) : son message s'affiche tout de suite. Le nôtre est déjà à l'écran.
           if (e.thread_id === currentRef.current && !sendingRef.current.has(e.thread_id) && e.user_message) {
             setStartedMessage({ turn_id: e.turn_id, text: e.user_message, truncated: e.truncated === true });
           }
           return;
+        case "turn.chunk":
+        case "turn.thinking": {
+          // Tour lancé AILLEURS, fil ouvert : les morceaux s'ajoutent, « réfléchit… » s'allume ; sur un fil où ce web envoie lui-même, son SSE
+          // fait foi (on ignore). Jamais le contenu de la réflexion : l'événement n'en porte pas.
+          if (e.thread_id !== currentRef.current || shouldIgnoreLive(sendingRef.current, e.thread_id)) return;
+          const next = applyLiveEvent(liveTurnRef.current, e);
+          liveTurnRef.current = next;
+          setLiveThinking(next.thinking);
+          setLiveState(next.text ? { turn_id: next.turn_id, text: next.text } : null);
+          return;
+        }
         case "turn.delta":
           deltas.current.set(e.thread_id, { turn_id: e.turn_id, text: e.text });
           if (e.thread_id === currentRef.current) {
             // Notre propre tour arrive déjà par le flux de /v1/chat/completions.
-            if (!sendingRef.current.has(e.thread_id)) setLive({ turn_id: e.turn_id, text: e.text });
+            if (!sendingRef.current.has(e.thread_id)) {
+              liveTurnRef.current = applyLiveEvent(liveTurnRef.current, e); // REMPLACE ce que les morceaux ont recollé
+              setLiveThinking(false);
+              setLive({ turn_id: e.turn_id, text: e.text });
+            }
           } else {
             setUnseen((u) => ({ ...u, [e.thread_id]: (u[e.thread_id] ?? 0) + 1 }));
           }
@@ -543,7 +676,8 @@ export function useNokker(): NokkerStore {
         if (lokkalRef.current) {
           // Sessions de code : celles sans tour ne sont pas encore des fils du hub ; racines pour le « + ».
           try {
-            const { sessions, roots } = await client.listLocalSessionsAndRoots();
+            const { sessions, roots, registry } = await client.listLocalSessionsAndRoots();
+            applyReopen(sessions, registry);
             setCodeSessions(cwdByThread(sessions));
             codeSessionsRef.current = cwdByThread(sessions);
             setLocalRoots(roots);
@@ -585,10 +719,13 @@ export function useNokker(): NokkerStore {
           onEvent,
           onReconnected: () => {
             setStatus(tr("connected"));
+            setBusEpoch((n) => n + 1); // re-sonde de la vue Code (App.tsx) si elle n'a pas pu être établie
+            setBusEpoch((n) => n + 1); // re-sonde de la vue Code (App.tsx) si elle n'a pas pu être établie
             void client.listThreads().then(async (l) => {
               let merged = l;
               if (lokkalRef.current) {
-                const { sessions } = await client.listLocalSessionsAndRoots().catch(() => ({ sessions: [] }));
+                const { sessions, registry } = await client.listLocalSessionsAndRoots().catch(() => ({ sessions: [], registry: undefined }));
+                applyReopen(sessions, registry);
                 if (sessions.length) setCodeSessions(cwdByThread(sessions));
                 merged = mergeLocalSessions(l, sessions, lokkalRef.current.user, new Date().toISOString());
               }
@@ -786,6 +923,29 @@ export function useNokker(): NokkerStore {
     [client, dropThread, toast],
   );
 
+  /** État « à rouvrir » des sessions de code, derrière la capacité `local_sessions_restore` (sans elle : rien ne change à l'écran). */
+  const applyReopen = useCallback((sessions: LocalSessionSummary[], registry?: string): void => {
+    const on = capability("local_sessions_restore") === true;
+    const ids = toReopenIds(sessions, on);
+    setToReopen(ids);
+    setRegistryUnreadable(registryAlert(registry, ids, on));
+  }, []);
+
+  const reopenCodeSession = useCallback(
+    async (threadId: string) => {
+      const cwd = codeSessionsRef.current[threadId];
+      if (!cwd) return;
+      try {
+        await client.reopenLocalSession(threadId, cwd);
+        const { sessions, registry } = await client.listLocalSessionsAndRoots();
+        applyReopen(sessions, registry);
+      } catch (e) {
+        toast(reopenErrorText(e), "error");
+      }
+    },
+    [client, applyReopen, toast],
+  );
+
   const createCodeSession = useCallback(
     async (cwd: string) => {
       const s = await client.createLocalSession({ cwd });
@@ -815,9 +975,9 @@ export function useNokker(): NokkerStore {
   );
 
   const send = useCallback(
-    async (text: string, images: string[] = [], texts: TextAttachment[] = [], opts: { redaction?: RedactionMeta } = {}): Promise<boolean> => {
+    async (text: string, images: string[] = [], texts: TextAttachment[] = [], opts: { redaction?: RedactionMeta; files?: FileAttachment[] } = {}): Promise<boolean> => {
       const id = currentRef.current;
-      if (!id || (!text.trim() && images.length === 0 && texts.length === 0)) return false;
+      if (!id || (!text.trim() && images.length === 0 && texts.length === 0 && !opts.files?.length)) return false;
       let sent = true;
       sendingRef.current.add(id);
       freshCodeRef.current.delete(id); // le premier tour crée le fil : on peut le relire
@@ -832,20 +992,26 @@ export function useNokker(): NokkerStore {
         // outils → l'animation de réflexion reprend), le chunk final `nokker.final` porte la réponse qui fait foi.
         let current = "";
         const content = messageContent(text, images.map((dataUrl) => ({ dataUrl })));
+        setOwnThinking(null);
         await clientOf(id).streamChatCompletion(id, [{ role: "user", content }], (chunk) => {
+          // `nokker.thinking` (chunk sans delta) : « réfléchit… » piloté par le noyau ; aucun texte n'est attendu pour afficher les morceaux.
+          const th = chunk.nokker?.thinking?.state;
+          if (th === "start" || th === "end") {
+            if (currentRef.current === id) setOwnThinking(th);
+          }
           const next = applyChatChunk(current, chunk);
           if (next !== current) {
             current = next;
             if (currentRef.current === id) setStreaming(next);
           }
-        }, "nokker", { ...(texts.length ? { attachments: texts } : {}), ...(opts.redaction ? { redaction: opts.redaction } : {}) });
+        }, "nokker", { ...(texts.length || opts.files?.length ? { attachments: [...texts, ...(opts.files ?? [])] } : {}), ...(opts.redaction ? { redaction: opts.redaction } : {}) });
       } catch (err) {
         sent = false;
         // The message went nowhere: the composer puts it back (`false`), the toast says why in plain words.
-        const why = errText(err);
-        toast(`${why}${/[.!?…]$/.test(why) ? "" : "."} ${tr("Your message is back in the box.")}`, "error");
+        toast(sendFailureText(err), "error");
       } finally {
         sendingRef.current.delete(id);
+        setOwnThinking(null);
         setSendingIds(new Set(sendingRef.current));
         if (currentRef.current === id) {
           await loadThread(id, false).catch(() => undefined);
@@ -897,8 +1063,11 @@ export function useNokker(): NokkerStore {
   const gotoFromNotify = useCallback(
     (b: Bubble) => {
       if (b.kind !== "notify") return;
-      // Action implicite `goto` (§8) : ferme la notify et renvoie le fil source.
-      selectThread(b.state.from_thread);
+      // Action implicite `goto` (§8) : ferme la notify et renvoie le fil source. Un fil de machine (miroir
+      // `tn_…:lokkal-<m>-<fil>`) s'ouvre SUR la machine, comme depuis le tiroir (l'App écoute cet événement).
+      const mirror = mirrorOf(b.state.from_thread);
+      if (mirror) window.dispatchEvent(new CustomEvent(OPEN_REMOTE_EVENT, { detail: { origin: mirror.machine, id: mirror.thread } }));
+      else selectThread(b.state.from_thread);
       void client.bubbleAction(b.id, "goto").catch(() => undefined);
     },
     [client, selectThread],
@@ -943,6 +1112,25 @@ export function useNokker(): NokkerStore {
   const getApproval = useCallback((id: string) => client.getApproval(id), [client]);
 
   const [accountGone, setAccountGone] = useState(false);
+  /** « Fermer » de la fenêtre de diagnostic ssh : propriétaire seul ; la ligne disparaît sur l'événement `closed` (ou tout de suite si le noyau dit qu'il n'y en avait plus). */
+  const closeSshWindow = useCallback(
+    async (threadId: string): Promise<boolean> => {
+      try {
+        await clientOf(threadId).closeSshSession(threadId);
+        setSshWindows((w) => {
+          if (!(threadId in w)) return w;
+          const { [threadId]: _gone, ...rest } = w;
+          void _gone;
+          return rest;
+        });
+        return true;
+      } catch (err) {
+        toast(sshCloseErrorText(err), "error");
+        return false;
+      }
+    },
+    [clientOf, toast],
+  );
   const markAccountGone = useCallback(() => setAccountGone(true), []);
   const decide = useCallback(
     async (approval: Approval, decision: "approve" | "reject", totp?: string) => {
@@ -1013,10 +1201,14 @@ export function useNokker(): NokkerStore {
     threads,
     current: threads.find((t) => t.id === currentId) ?? (remoteThread && remoteThread.id === currentId ? remoteThread : null),
     currentOrigin: remoteThread && remoteThread.id === currentId ? remoteOriginRef.current?.origin ?? "cloud" : "cloud",
+    bubbleClient: bubbleClientOf(client, remoteOriginRef.current, !!remoteThread && remoteThread.id === currentId),
     selectRemote,
     messages,
     streaming,
     live,
+    busEpoch,
+    liveThinking,
+    ownThinking,
     startedMessage,
     unseen,
     members,
@@ -1029,7 +1221,10 @@ export function useNokker(): NokkerStore {
   turnNotices,
     liveInputs,
     hookNotices,
+    refusalNotices,
     forwardedApprovals,
+    sshWindows,
+    closeSshWindow,
     opsTick,
     trustHooks,
     costTotals,
@@ -1046,6 +1241,9 @@ export function useNokker(): NokkerStore {
     createThread,
     codeSessions,
     localRoots,
+    toReopen,
+    registryUnreadable,
+    reopenCodeSession,
     createCodeSession,
     missingThread,
     deleteThread,

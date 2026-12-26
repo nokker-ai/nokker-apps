@@ -1,0 +1,294 @@
+{
+  "$comment": [
+    "Formes des réponses JSON du NOYAU (dépôt nokker), route par route, pour les routes que le SDK consomme. Sert de juge au mock :",
+    "test/core-contract.test.ts vérifie que le mock rend exactement ces clés (une clé en trop ou en moins = échec), et, si NOKKER_CORE_DIR",
+    "pointe un clone du noyau, que chaque ancre `core` est toujours dans la source du noyau et y nomme les clés annoncées.",
+    "Une ancre = une ligne EXACTE de la source qui fabrique la réponse ; `span` = lignes suivantes où chercher les clés ; `keys` = clés",
+    "que ces lignes doivent écrire (\"clé\" ou clé=). Toute clé de premier niveau d'une réponse doit être attestée par une ancre.",
+    "Types : string, number, boolean, null, object, array, any (unions avec |) ; objet imbriqué {keys, optional} ; liste {items} ; « #nom » = definitions.",
+    "Mettre à jour : relire la source du noyau, corriger ce fichier ET verified_against, puis le mock jusqu'au vert."
+  ],
+  "core_branch": "origin/main",
+  "verified_against": "8743f8743723439032634a760d7e5307b0fc2612",
+  "definitions": {
+    "thread": {
+      "keys": { "id": "string", "title": "string", "owner": "string|null", "members": "array", "created_at": "string|null", "updated_at": "string|null", "working": "boolean", "unread": "number", "bubble_count": "number", "last_snippet": "string" },
+      "optional": { "origin": "object", "kind": "string", "parent": "string", "pinned": "boolean" }
+    },
+    "bubble": {
+      "keys": { "id": "string", "thread_id": "string|null", "kind": "string", "title": "string", "status": "string", "state": "object", "actions": "array", "origin": "any", "shared_with": { "keys": { "members": "array", "threads": "array" } }, "created_by": "string", "created_at": "string|null", "updated_at": "string|null", "closed_at": "string|null", "version": "number" },
+      "optional": { "shared": "boolean" }
+    },
+    "message": {
+      "keys": { "index": "number", "role": "string", "content": "string" },
+      "optional": {
+        "sender": "string|null", "channel": "string", "origin": "string",
+        "images": { "items": { "keys": { "sha256": "string", "media_type": "string", "size": "number", "name": "string" }, "optional": { "origin": "string" } } },
+        "attachments": { "items": { "keys": { "id": "string", "kind": "string", "source": "string", "name": "string", "chars": "number" } } },
+        "phone_fetch_offers": "array", "phone_fetched": "array", "phone_tasks": "array", "desktop_tasks": "array"
+      }
+    },
+    "account": {
+      "keys": {
+        "email": "string", "first_name": "string", "lang": "string", "lang_is_default": "boolean", "created_at": "string|null", "status": "string",
+        "terms": "object|null", "terms_current": { "keys": { "version": "string", "lang": "string" } }, "terms_outdated": "boolean",
+        "consents": { "keys": { "training": "boolean" }, "optional": { "training_locked": "string" } }
+      },
+      "optional": { "terms_changes": "array" }
+    },
+    "connector_card": {
+      "keys": { "kind": "string", "state": "string", "locality": "string" },
+      "optional": { "settings": "object", "connected_at": "string", "last_ok_at": "string|null" }
+    },
+    "connector_presets": {
+      "keys": { "mail": "array", "calendar": "array", "mail_help": "object", "mail_regions": "object", "mail_soon": "array" },
+      "optional": { "oauth": "array", "kinds": "array" }
+    },
+    "multi_card": {
+      "keys": { "id": "string", "kind": "string", "label": "string", "default": "boolean", "state": "string", "locality": "string", "access": "string", "auth": "string", "connected_at": "string|null", "last_ok_at": "string|null" },
+      "optional": { "settings": "object", "grants": "array", "owner": { "keys": { "account_id": "string", "name": "string" } }, "granted_at": "string|null", "provider": "string|null", "oauth_account": "object" }
+    },
+    "atelier_script": {
+      "keys": { "id": "string", "name": "string", "purpose": "string", "state": "string", "version": "number", "code_sha": "string", "approved_digest": "string", "next_run_at": "string|null", "last_value": "any", "last_ok_at": "string|null", "fails": "number", "schedule": "object", "domains": "array", "notify": "object", "journal": "array", "pending": "object|null" }
+    }
+  },
+  "anchors": {
+    "event_tool_result_refused": [
+      { "file": "nokker/bubbles/hub.py", "anchor": "            data[\"status\"] = \"refused\"", "keys": ["status", "refused"], "note": "refus d'une porte : l'hôte lit `status`, pas `ok`" },
+      { "file": "nokker/bubbles/hub.py", "anchor": "                data[\"reason_label\"] = label", "keys": ["reason_label"], "note": "libellé gelé de la règle dans la langue de la requête, présent SEULEMENT sur un refus avec libellé, jamais vide ; absent de l'historique du fil (la ligne du web ne revient pas au rechargement)" },
+      { "file": "nokker/bubbles/hub.py", "anchor": "            data[\"reason\"] = result.reason", "keys": ["reason"], "note": "motif stable (code de règle) : jamais montré à la personne" }
+    ],
+    "card_local_9_48_2": [
+      { "file": "nokker/api/server.py", "anchor": "    return {\"target_chars\": st[0], \"target_truncated\": st[1]} if st else {}", "keys": ["target_chars", "target_truncated"], "note": "longueur d'origine de la cible et « coupée à 200 ? » (local, dérivés des arguments à la lecture)" },
+      { "file": "nokker/api/server.py", "anchor": "    return {\"full_text\": out[0], \"full_text_chars\": out[1]} if out else {}", "keys": ["full_text", "full_text_chars"], "note": "texte COMPLET caviardé (même fonction que target), LOCAL seulement, plafond 8 000 : le web ne lit JAMAIS arguments" },
+      { "file": "nokker/api/server.py", "anchor": "        **({\"runs_file\": rf} if (rf := runs_file_field(a.tool_name, a.arguments)) else {}),", "keys": ["runs_file"] },
+      { "file": "nokker/approvals/runs_file.py", "anchor": "        return [{\"path\": p, \"content\": UNKNOWN, \"label\": ptx.pick(ptx.RUNS_FILE_UNSHOWN).format(path=shown_path(p))}", "keys": ["path", "content", "label"], "note": "label = texte gelé HPC dans la langue, {path} échappé et tronqué au milieu par le noyau : affiché TEL QUEL sur la face" }
+    ],
+    "thread": [{ "file": "nokker/threads/types.py", "anchor": "    out = {\"id\": t.id, \"title\": t.title, \"owner\": t.owner, \"members\": members,", "span": 14, "keys": ["id", "title", "owner", "members", "created_at", "updated_at", "working", "unread", "bubble_count", "last_snippet", "origin", "kind", "parent"] }, { "file": "nokker/threads/types.py", "anchor": "            out[\"pinned\"], out[\"kind\"] = True, FIRST_STEPS_KIND", "keys": ["pinned", "kind"] }],
+    "bubble": [{ "file": "nokker/bubbles/types.py", "anchor": "    d = {\"id\": b.id, \"thread_id\": b.thread_id, \"kind\": b.kind, \"title\": b.title, \"status\": b.status,", "span": 6, "keys": ["id", "thread_id", "kind", "title", "status", "state", "actions", "origin", "shared_with", "created_by", "created_at", "updated_at", "closed_at", "version", "shared"] }],
+    "message": [
+      { "file": "nokker/bubbles/hub.py", "anchor": "            user = {\"index\": t.index, \"role\": \"user\", \"content\": t.input.text, \"sender\": t.sender,", "span": 9, "keys": ["index", "role", "content", "sender", "channel", "origin", "images", "attachments"] },
+      { "file": "nokker/cloud/egress.py", "anchor": "        self._note(ctx.thread_id, ctx.turn_index, \"phone_fetched\", fetched)", "span": 19, "keys": ["phone_fetched", "phone_fetch_offers"] },
+      { "file": "nokker/cloud/phone_tools.py", "anchor": "    tasks_field: str = \"phone_tasks\"", "keys": ["phone_tasks"] },
+      { "file": "nokker/api/server.py", "anchor": "tasks_field=\"desktop_tasks\"", "keys": ["desktop_tasks"] }
+    ],
+    "account": [
+      { "file": "nokker/onboarding/http.py", "anchor": "        \"email\": account.email, \"first_name\": getattr(account, \"first_name\", \"\"), \"lang\": account.lang or \"fr\", \"lang_is_default\": account.lang is None, \"created_at\": _iso(account.created_at),", "span": 4, "keys": ["email", "first_name", "lang", "lang_is_default", "created_at", "status", "terms", "consents"] },
+      { "file": "nokker/onboarding/http.py", "anchor": "    out: dict[str, Any] = {\"terms_current\": {\"version\": cur.sha256, \"lang\": cur.lang}, \"terms_outdated\": outdated}", "span": 2, "keys": ["terms_current", "terms_outdated", "terms_changes"] }
+    ],
+    "connector_card": [{ "file": "nokker/connectors/service.py", "anchor": "        return {\"kind\": kind, \"state\": \"absent\", \"locality\": locality}", "span": 2, "keys": ["kind", "state", "locality", "settings", "connected_at", "last_ok_at"] }],
+    "connector_presets": [{ "file": "nokker/connectors/service.py", "anchor": "        out = {\"mail\": sorted(k for k, v in PRESETS.items() if v.get(\"auth\") != \"oauth\"),", "span": 5, "keys": ["mail", "calendar", "mail_help", "mail_regions", "mail_soon", "oauth", "kinds"] }],
+    "multi_card": [
+      { "file": "nokker/connectors/service.py", "anchor": "        out = {\"id\": st.id, \"kind\": st.kind, \"label\": st.label, \"default\": st.is_default, **card(st, st.kind, self.locality),", "span": 1, "keys": ["id", "kind", "label", "default", "access", "grants"] },
+      { "file": "nokker/connectors/service.py", "anchor": "    return {\"kind\": kind, \"state\": \"ok\" if st.last_ok_at else \"unverified\", \"settings\": public_settings(kind, st.settings),", "span": 1, "keys": ["state", "settings", "connected_at", "last_ok_at", "locality"] },
+      { "file": "nokker/connectors/service.py", "anchor": "               \"owner\": {\"account_id\": sh.owner.account_id, \"name\": sh.owner.name}, \"granted_at\": _iso(g.granted_at)}", "keys": ["owner", "granted_at"] },
+      { "file": "nokker/connectors/service.py", "anchor": "            return {\"auth\": \"password\"}", "span": 15, "keys": ["auth", "provider", "oauth_account"] }
+    ],
+    "atelier_script": [
+      { "file": "nokker/atelier/service.py", "anchor": "        return {\"id\": s.id, \"name\": s.manifest.name, \"purpose\": s.manifest.purpose, \"state\": s.state,", "span": 8, "keys": ["id", "name", "purpose", "state", "version", "code_sha", "approved_digest", "next_run_at", "last_value", "last_ok_at", "fails", "schedule", "domains", "notify", "journal", "pending"], "note": "vue d'un script installé (GET /v1/local/atelier/scripts[/{id}], jeton local) ; last_value / journal.text viennent de pages : texte non fiable" }
+    ],
+    "headers": [
+      { "file": "nokker/api/cors.py", "anchor": "\"X-Nokker-Surface\", \"X-Nokker-Kinds\", \"X-Nokker-Lang\")", "keys": ["X-Nokker-Lang"], "note": "en-tête de langue affichée (SDK uiLang) : autorisé en CORS, sinon le pré-vol échoue sur TOUTES les requêtes ; le noyau se déploie avant le web" }
+    ],
+    "event_turn_chunk": [      {"file": "nokker/bubbles/hub.py", "anchor": "self._emit(\"turn.chunk\", {\"seq\": seq, \"call_index\": call, \"text\": self._hub._scrub(text)})", "keys": ["seq", "call_index", "text"], "note": "événement /v1/events : morceau de texte d'un appel modèle (caviardé) ; `seq` croît de 1 par événement du tour ; le web l'ignore sur un fil où il envoie lui-même"},
+      
+      {"file": "nokker/bubbles/hub.py", "anchor": "self._emit(\"turn.chunk\", {\"seq\": seq, \"call_index\": call, \"reset\": True})", "keys": ["seq", "call_index", "reset"], "note": "reset : le texte reçu n'est pas la réponse (l'appel a fini en outil)"}
+    ],
+    "event_turn_thinking": [      {"file": "nokker/bubbles/hub.py", "anchor": "self._emit(\"turn.thinking\", {\"call_index\": int(call_index), \"state\": state})", "keys": ["call_index", "state"], "note": "state = start | end ; jamais de contenu de réflexion"}
+    ],
+    "sse_nokker_thinking": [      {"file": "nokker/api/server.py", "anchor": "self._sse(_chunk({}, nokker={\"thinking\": {\"state\": value[0], \"call_index\": value[1]}}))", "keys": ["thinking", "state", "call_index"], "note": "chunk SSE de /v1/chat/completions (X-Nokker-Stream-Tokens: 1) : `nokker.thinking`, sans delta ; sans l'en-tête, aucun signal"}
+    ],
+    "event_attachment_skipped": [      {"file": "nokker/bubbles/hub.py", "anchor": "self._emit(\"attachment.skipped\", {\"thread_id\": turn.thread_id, \"turn_id\": _turn_id(turn), \"count\": count,", "span": 1, "keys": ["thread_id", "turn_id", "count", "reason"], "note": "UN événement par raison dans un tour mixte"},
+      
+      {"file": "nokker/images/render.py", "anchor": "REASON_NO_VISION, REASON_TOO_SMALL, REASON_UNREADABLE = \"no_vision\", \"too_small\", \"unreadable\"", "keys": ["no_vision", "too_small", "unreadable"], "note": "les trois raisons : le web a un texte gelé (HPC) pour chacune"}
+    ],
+    "event_ssh_session": [      {"file": "nokker/tools/ssh_session.py", "anchor": "EVENT = \"ssh.session\"", "keys": ["ssh.session"]},
+      
+      {"file": "nokker/tools/ssh_session.py", "anchor": "self.emit(EVENT, {\"thread_id\": w.thread_id, \"state\": state, **w.view()})", "keys": ["thread_id", "state"], "note": "state : opened | closed | expired | exhausted"},
+      
+      {"file": "nokker/tools/ssh_session.py", "anchor": "return {\"hosts\": list(self.hosts), \"until\": iso(self.until), \"used\": self.used, \"max\": self.max}", "keys": ["hosts", "until", "used", "max"], "note": "jamais de contenu de commande, de sortie ni de raison"}
+    ],
+    "ssh_session_read": [
+      {"file": "nokker/api/server.py", "anchor": "_RE_THREAD_SSH_SESSION = re.compile(r\"^/v1/threads/([^/]+)/ssh-session$\")", "keys": [], "note": "GET /v1/threads/{id}/ssh-session : état courant de la fenêtre (relecture au chargement du fil et à la reconnexion du bus) ; API LOCALE ; 404 si le drapeau est éteint"},
+      {"file": "nokker/api/server.py", "anchor": "self._json(200, {\"open\": False} if w is None else {\"open\": True, \"thread_id\": w.thread_id, **w.view()})", "keys": ["open", "thread_id"], "note": "open:false, ou open:true + thread_id + hosts/until/used/max (la vue de l'événement ssh.session)"},
+      {"file": "nokker/api/server.py", "anchor": "self._json(401, {\"error\": {\"message\": \"jeton local requis\"}})", "keys": ["error", "message"], "note": "autre utilisateur ou jeton de délégation : 401"}
+    ],
+    "ssh_session_close": [      {"file": "nokker/api/server.py", "anchor": "_RE_THREAD_SSH_SESSION_CLOSE = re.compile(r\"^/v1/threads/([^/]+)/ssh-session/close$\")", "keys": [], "note": "POST /v1/threads/{id}/ssh-session/close : bouton « Fermer » ; API LOCALE seulement (un noyau cloud n'a pas la route)"},
+      
+      {"file": "nokker/api/server.py", "anchor": "self._json(200, {\"closed\": closed is not None, \"used\": closed.used if closed is not None else 0})", "keys": ["closed", "used"], "note": "200 même sans fenêtre ouverte (closed:false)"},
+      
+      {"file": "nokker/api/server.py", "anchor": "self._json(401, {\"error\": {\"message\": \"jeton local requis\"}})", "keys": ["error", "message"], "note": "non-propriétaire : 401 « jeton local requis » (pas 403)"}
+    ]
+  },
+  "routes": [
+    { "id": "files.list", "method": "GET", "path": "/v1/files", "sdk": "listFiles",
+      "core": [
+        { "file": "nokker/files/http.py", "anchor": "            handler._json(200, {\"files\": svc.listing(acc)})", "keys": ["files"] },
+        { "file": "nokker/files/service.py", "anchor": "        return {\"id\": self.id, \"name\": self.name, \"type\": _type_of(self.media_type), \"media_type\": self.media_type, \"size\": self.size,", "span": 1, "keys": ["id", "name", "type", "media_type", "size", "created_at", "expires_at"] }
+      ],
+      "response": { "keys": { "files": { "items": { "keys": { "id": "string", "name": "string", "type": "string", "media_type": "string", "size": "number", "created_at": "number", "expires_at": "number" } } } } } },
+    { "id": "files.link", "method": "POST", "path": "/v1/files/{id}/link", "sdk": "fileLink",
+      "core": [{ "file": "nokker/files/service.py", "anchor": "        return {\"path\": f\"/v1/files/{file_id}?t={exp}.{who}.{sig}\", \"expires_in\": int(LINK_TTL_S)}", "keys": ["path", "expires_in"] }],
+      "response": { "keys": { "path": "string", "expires_in": "number" } } },
+    { "id": "files.delete", "method": "DELETE", "path": "/v1/files/{id}", "sdk": "deleteFile",
+      "core": [{ "file": "nokker/files/http.py", "anchor": "            handler._json(200, {\"deleted\": True})", "keys": ["deleted"] }],
+      "response": { "keys": { "deleted": "boolean" } } },
+    { "id": "bubble.file.state", "method": "GET", "path": "/v1/bubbles/{id}", "sdk": "getBubble", "note": "état d'une bulle `file` (FileOffer.tsx)",
+      "core": [{ "file": "nokker/files/tool.py", "anchor": "        data = {\"file_id\": row.id, \"name\": row.name, \"size\": row.size, \"type\": pub[\"type\"], \"expires_at\": row.expires_at}", "keys": ["file_id", "name", "size", "type", "expires_at"] }],
+      "at": "state",
+      "response": { "keys": { "file_id": "string", "name": "string", "size": "number", "type": "string", "expires_at": "number" } } },
+
+    { "id": "first_steps.get", "method": "GET", "path": "/v1/first-steps", "env": { "MOCK_FIRST_STEPS": "1" }, "note": "drapeau noyau `first_steps` ; docs/GUIDE.md §10",
+      "core": [
+        { "file": "nokker/first_steps/service.py", "anchor": "        return {\"thread_id\": t.id, \"steps\": steps, \"next\": nxt,", "span": 1, "keys": ["thread_id", "steps", "next", "done", "total"] },
+        { "file": "nokker/first_steps/service.py", "anchor": "        step: dict[str, Any] = {\"id\": sid, \"status\": status}", "span": 14, "keys": ["id", "status", "feature", "screen", "action", "confirmable", "variant"] }
+      ],
+      "response": { "keys": { "thread_id": "string", "steps": { "items": { "keys": { "id": "string", "status": "string" }, "optional": { "feature": "string", "screen": "string", "action": "string", "confirmable": "boolean", "variant": "string" } } }, "next": "string|null", "done": "number", "total": "number" } } },
+    { "id": "first_steps.confirm", "method": "POST", "path": "/v1/first-steps/{id}/confirm", "env": { "MOCK_FIRST_STEPS": "1" },
+      "core": [{ "file": "nokker/first_steps/service.py", "anchor": "        return {\"id\": step_id, \"status\": DONE}", "keys": ["id", "status"] }],
+      "response": { "keys": { "id": "string", "status": "string" } } },
+    { "id": "first_steps.skip", "method": "POST", "path": "/v1/first-steps/{id}/skip", "env": { "MOCK_FIRST_STEPS": "1" },
+      "core": [{ "file": "nokker/first_steps/service.py", "anchor": "        return {\"id\": step_id, \"status\": SKIPPED}", "keys": ["id", "status"] }],
+      "response": { "keys": { "id": "string", "status": "string" } } },
+    { "id": "first_steps.confirm.verifiable", "method": "POST", "path": "/v1/first-steps/{id}/confirm", "env": { "MOCK_FIRST_STEPS": "1" }, "status": 409,
+      "core": [{ "file": "nokker/first_steps/http.py", "anchor": "    h._json(status, {\"error\": {\"code\": code, \"message\": code}})", "keys": ["error", "code", "message"] }],
+      "response": { "keys": { "error": { "keys": { "code": "string", "message": "string" } } } }, "values": { "error.code": "verifiable" } },
+    { "id": "threads.delete.pinned", "method": "DELETE", "path": "/v1/threads/{id}", "env": { "MOCK_FIRST_STEPS": "1" }, "status": 409,
+      "core": [{ "file": "nokker/api/server.py", "anchor": "                self._json(409, {\"error\": {\"code\": \"pinned\", \"message\": \"fil épinglé : il ne se supprime pas\"}})", "keys": ["error", "code", "message"] }],
+      "response": { "keys": { "error": { "keys": { "code": "string", "message": "string" } } } }, "values": { "error.code": "pinned" } },
+
+    { "id": "bubble.browser_control.state", "method": "GET", "path": "/v1/bubbles/{id}", "sdk": "getBubble", "note": "bulle `browser_control` (BrowserControl.tsx), kind négocié ; docs/BROWSER-POOL.md",
+      "core": [{ "file": "nokker/browserlive/control.py", "anchor": "        st: dict[str, Any] = {\"control_id\": self.control_id(session_id), \"state\": state, \"reason\": reason, \"mode\": \"control\"}", "span": 6, "keys": ["control_id", "state", "reason", "mode", "url_host", "screen_url", "expires_at"] }],
+      "at": "state",
+      "response": { "keys": { "control_id": "string", "state": "string", "reason": "string", "mode": "string" }, "optional": { "url_host": "string", "screen_url": "string", "expires_at": "string" } } },
+    { "id": "bubble.episode.state", "method": "GET", "path": "/v1/bubbles/{id}", "sdk": "getBubble", "note": "bulle `episode` (EpisodeBody dans kinds.tsx), créée par le noyau à la clôture d'un épisode ; docs/NEVER-CLEAR.md §3",
+      "core": [{ "file": "nokker/bubbles/hub.py", "anchor": "            state={\"episode_id\": ep.id, \"title\": ep.title, \"summary\": ep.summary, \"turns\": turns,", "span": 2, "keys": ["episode_id", "title", "summary", "turns", "from_turn", "to_turn", "tokens_raw", "closed_reason", "day", "keywords"] }],
+      "at": "state",
+      "response": { "keys": { "episode_id": "string", "title": "string", "summary": "string", "turns": "number" }, "optional": { "from_turn": "number", "to_turn": "number", "tokens_raw": "number", "closed_reason": "string", "day": "string", "keywords": "array" } } },
+    { "id": "bubble.task.state", "method": "GET", "path": "/v1/bubbles/{id}", "sdk": "getBubble", "note": "bulle `task` (TaskBody dans bubbles/TaskBody.tsx), créée par le noyau (flux d'étapes Bureau/Atelier), actions: [], state COMPLET ré-émis à chaque mise à jour (nokker/desktop/flow.py Flow.state) ; `guides_dropped` ABSENT tant qu'il n'y a pas de consigne non prise (texte brut, jamais HTML)",
+      "core": [{ "file": "nokker/desktop/flow.py", "anchor": "        st = {\"task_id\": self.task_id, \"source\": self.source, \"title\": self.title, \"status\": self.status,", "span": 2, "keys": ["task_id", "source", "title", "status", "app", "notice", "steps", "folded", "revision"] }, { "file": "nokker/desktop/flow.py", "anchor": "            st[\"guides_dropped\"] = list(self.guides_dropped)", "keys": ["guides_dropped"] }, { "file": "nokker/desktop/flow.py", "anchor": "            st[\"title_en\"] = self.title_en", "keys": ["title_en"] }, { "file": "nokker/desktop/flow.py", "anchor": "            st[\"notice_en\"] = self.notice_en", "keys": ["notice_en"] }, { "file": "nokker/desktop/flow.py", "anchor": "                step[\"label_en\"] = f\"{en} : {inline(detail_en or detail, 120)}\" if (detail_en or detail) else en", "keys": ["label_en"] }],
+      "at": "state",
+      "response": { "keys": { "task_id": "string", "source": "string", "title": "string", "status": "string", "app": "string", "notice": "string", "steps": "array", "folded": "number", "revision": "number" }, "optional": { "guides_dropped": "array", "title_en": "string", "notice_en": "string" } } },
+    { "id": "task.guide.no_task", "method": "POST", "path": "/v1/threads/{id}/guide", "sdk": "sendTaskGuide", "status": 409, "note": "Guide d'une tâche : 409 no_task quand aucun tour ne tourne (la bulle peut être encore « en cours ») ; le web ne propose alors qu'un message normal",
+      "core": [{ "file": "nokker/api/server.py", "anchor": "                    self._json(409, {\"error\": {\"code\": \"no_task\", \"message\": \"aucune tâche en cours dans ce fil\"}})", "keys": ["error", "code", "message"] }],
+      "response": { "keys": { "error": { "keys": { "code": "string", "message": "string" } } } }, "values": { "error.code": "no_task" } },
+    { "id": "atelier.card", "method": "GET", "path": "/v1/approvals/{id}", "sdk": "getApproval", "note": "carte d'installation `atelier_install` : arguments.card construit par le noyau (normalize_install), le client ne lit que card",
+      "core": [{ "file": "nokker/atelier/wiring.py", "anchor": "        args[\"card\"] = {k: card[k] for k in (\"name\", \"purpose\", \"schedule\", \"domains\", \"folders\", \"notify\", \"budget\")}", "span": 5, "keys": ["name", "purpose", "schedule", "domains", "folders", "notify", "budget", "draft_id", "notice", "notice_en", "repair_of"] }],
+      "at": "arguments.card",
+      "response": { "keys": { "name": "string", "purpose": "string", "schedule": "object", "domains": "array", "folders": "array", "notify": "object", "budget": "object", "draft_id": "string", "notice": "string", "notice_en": "string" }, "optional": { "repair_of": "string" } } },
+    { "id": "atelier.scripts.list", "method": "GET", "path": "/v1/local/atelier/scripts", "sdk": "listAtelierScripts", "note": "scripts installés (jeton local)",
+      "core": [{ "file": "nokker/atelier/wiring.py", "anchor": "        return 200, {\"scripts\": svc.list()}", "keys": ["scripts"] }], "response": { "keys": { "scripts": { "items": "#atelier_script" } } } },
+    { "id": "atelier.task.code", "method": "GET", "path": "/v1/local/atelier/tasks/{id}/code", "sdk": "getTaskCode", "note": "rattrapage du code d'une tâche de l'Atelier (jeton propriétaire) ; le flux SSE task.code porte les mêmes tentatives ; code en mémoire, 20 tâches au plus",
+      "core": [{ "file": "nokker/atelier/code.py", "anchor": "            return {\"task_id\": task_id, \"seq\": t[\"seq\"], \"attempts\": [dict(a) for a in t[\"attempts\"]]}", "keys": ["task_id", "seq", "attempts"] }, { "file": "nokker/atelier/code.py", "anchor": "                data = {\"task_id\": task_id, \"thread_id\": t[\"thread_id\"], \"seq\": t[\"seq\"], \"saved\": True,", "keys": ["saved"] }],
+      "response": { "keys": { "task_id": "string", "seq": "number", "attempts": "array" }, "optional": { "saved": "boolean" } } },
+    { "id": "capabilities", "method": "GET", "path": "/v1/capabilities", "sdk": "getCapabilities", "env": { "MOCK_CAPABILITIES": "1" }, "note": "atelier et desktop n'y figurent QUE lorsqu'ils sont allumés (jamais « false ») : le web lit une clé absente d'une réponse lue comme « éteint » et ne sonde plus /v1/local/atelier/scripts",
+      "core": [{ "file": "nokker/api/capabilities.py", "anchor": "    body = {\"version\": CONTRACT_VERSION, \"mode\": \"lokkal\" if local else \"cloud\",", "span": 1, "keys": ["version", "mode", "features"] }, { "file": "nokker/api/capabilities.py", "anchor": "        \"device_removal_cuts_sessions\": approvals,", "keys": ["device_removal_cuts_sessions"] }, { "file": "nokker/api/capabilities.py", "anchor": "        body[\"provenance\"] = state_of(settings_for(_config))", "keys": ["provenance"], "note": "LOKKAL seulement (absent du cloud et d'un noyau d'avant) : état RÉEL de la protection de provenance, en lecture seule" }, { "file": "nokker/qa/provenance.py", "anchor": "    return {\"enabled\": bool(s.get(\"enabled\")), \"strict\": bool(s.get(\"strict\", False)),", "span": 3, "keys": ["enabled", "strict", "allowlist_launders", "workspace_trusted"] }],
+      "response": { "keys": { "version": "number", "mode": "string", "features": "object" }, "optional": { "provenance": { "keys": { "enabled": "boolean", "strict": "boolean", "allowlist_launders": "boolean", "workspace_trusted": "boolean" } } } } },
+    { "id": "threads.list", "method": "GET", "path": "/v1/threads", "sdk": "listThreads", "core": [], "response": { "items": "#thread" } },
+    { "id": "threads.create", "method": "POST", "path": "/v1/threads", "sdk": "createThread", "status": 201, "core": [], "response": "#thread" },
+    { "id": "threads.get", "method": "GET", "path": "/v1/threads/{id}", "sdk": "getThread",
+      "core": [{ "file": "nokker/api/server.py", "anchor": "                    self._json(200, {\"thread\": hub.thread_json(t),", "span": 2, "keys": ["thread", "messages", "bubbles"] }],
+      "response": { "keys": { "thread": "#thread", "messages": { "items": "#message" }, "bubbles": { "items": "#bubble" } } } },
+    { "id": "threads.patch", "method": "PATCH", "path": "/v1/threads/{id}", "sdk": "patchThread", "core": [], "response": "#thread" },
+    { "id": "threads.delete", "method": "DELETE", "path": "/v1/threads/{id}", "sdk": "deleteThread",
+      "core": [{ "file": "nokker/api/server.py", "anchor": "                    self._json(200, {\"deleted\": tid})", "keys": ["deleted"] }],
+      "response": { "keys": { "deleted": "string" } } },
+    { "id": "threads.messages.post", "method": "POST", "path": "/v1/threads/{id}/messages", "sdk": "sendSessionMessage",
+      "core": [{ "file": "nokker/bubbles/hub.py", "anchor": "        return {\"delivered\": True, \"ask\": ask}", "keys": ["delivered", "ask"] }],
+      "response": { "keys": { "delivered": "boolean", "ask": "boolean" } } },
+    { "id": "threads.bubbles.list", "method": "GET", "path": "/v1/threads/{id}/bubbles", "sdk": "listBubbles", "core": [], "response": { "items": "#bubble" } },
+    { "id": "bubbles.get", "method": "GET", "path": "/v1/bubbles/{id}", "sdk": "getBubble", "core": [], "response": "#bubble" },
+    { "id": "threads.attachment", "method": "GET", "path": "/v1/threads/{id}/attachments/{att}", "sdk": "getAttachment",
+      "core": [{ "file": "nokker/attachments.py", "anchor": "        rec: dict[str, Any] = {\"id\": \"att_\" + hashlib.sha256(f\"{source}\\0{name}\\0{text}\".encode()).hexdigest()[:16],", "span": 7, "keys": ["id", "kind", "source", "name", "chars", "text", "lang", "pages", "duration_s"] }],
+      "response": { "keys": { "id": "string", "kind": "string", "source": "string", "name": "string", "chars": "number", "text": "string" }, "optional": { "lang": "string", "pages": "number", "duration_s": "number" } } },
+
+    { "id": "account.get", "method": "GET", "path": "/v1/account", "sdk": "getAccount", "core": [], "response": "#account" },
+    { "id": "account.patch.first_name", "method": "PATCH", "path": "/v1/account", "sdk": "setFirstName",
+      "core": [{ "file": "nokker/api/server.py", "anchor": "            self._json(200, {\"first_name\": acc.first_name, \"name\": member_name(acc.first_name, acc.email)})", "keys": ["first_name", "name"] }],
+      "response": { "keys": { "first_name": "string", "name": "string" } } },
+    { "id": "account.patch.lang", "method": "PATCH", "path": "/v1/account", "sdk": "setAccountLang",
+      "core": [{ "file": "nokker/api/server.py", "anchor": "            self._json(200, onboarding_http.account_view(acc))", "keys": [] }],
+      "response": "#account" },
+    { "id": "account.patch.lang.bad", "method": "PATCH", "path": "/v1/account", "sdk": "setAccountLang", "status": 400,
+      "core": [{ "file": "nokker/api/server.py", "anchor": "                self._json(400, {\"error\": {\"code\": \"bad_lang\", \"valid\": valid,", "span": 1, "keys": ["error", "code", "valid", "message"] }],
+      "response": { "keys": { "error": { "keys": { "code": "string", "valid": "array", "message": "string" } } } } },
+    { "id": "account.usage", "method": "GET", "path": "/v1/account/usage", "sdk": "getAccountUsage",
+      "core": [
+        { "file": "nokker/tenancy/limits.py", "anchor": "            \"tz\": \"Europe/Zurich\", \"mode\": self.mode, \"plan\": None,", "span": 6, "keys": ["tz", "mode", "plan", "today", "week", "day", "resets_at", "turns", "used", "cap", "over", "hard_cap", "starts"] },
+        { "file": "nokker/api/server.py", "anchor": "                                usage = {**usage, \"household\": block}", "keys": ["household"] },
+        { "file": "nokker/household/quota.py", "anchor": "        return {\"id\": p.id, \"mode\": s.mode, \"state\": tier.state, \"plan\": tier.plan,", "span": 5, "keys": ["id", "mode", "state", "plan", "today", "week", "member", "used", "cap", "resets_at", "source"] }
+      ],
+      "response": {
+        "keys": {
+          "tz": "string", "mode": "string", "plan": "string|null",
+          "today": { "keys": { "day": "string", "resets_at": "string", "turns": { "keys": { "used": "number", "cap": "number|null", "over": "boolean", "hard_cap": "number|null" } } } },
+          "week": { "keys": { "starts": "string", "resets_at": "string", "turns": { "keys": { "used": "number", "cap": "number|null", "over": "boolean" } } } }
+        },
+        "optional": {
+          "household": { "keys": { "id": "string", "mode": "string", "state": "string", "plan": "string|null",
+            "today": { "keys": { "used": "number", "cap": "number|null", "resets_at": "string" } },
+            "week": { "keys": { "used": "number", "cap": "number|null", "resets_at": "string" } },
+            "member": { "keys": { "today": "number", "cap": "number|null", "source": "string" } } } }
+        }
+      } },
+    { "id": "terms.get", "method": "GET", "path": "/v1/terms", "sdk": "getCurrentTerms",
+      "core": [{ "file": "nokker/onboarding/http.py", "anchor": "    handler._json(200, {\"version\": t.sha256, \"lang\": t.lang, \"text\": t.text})", "keys": ["version", "lang", "text"] }],
+      "response": { "keys": { "version": "string", "lang": "string", "text": "string" } } },
+    { "id": "account.terms.accept", "method": "POST", "path": "/v1/account/terms", "sdk": "acceptCurrentTerms",
+      "core": [
+        { "file": "nokker/onboarding/http.py", "anchor": "        handler._json(200, {\"terms\": {\"version\": version, \"lang\": lang,", "span": 2, "keys": ["terms", "version", "lang", "accepted_at"] },
+        { "file": "nokker/onboarding/http.py", "anchor": "    out: dict[str, Any] = {\"terms_current\": {\"version\": cur.sha256, \"lang\": cur.lang}, \"terms_outdated\": outdated}", "span": 2, "keys": ["terms_current", "terms_outdated", "terms_changes"] }
+      ],
+      "response": { "keys": { "terms": { "keys": { "version": "string", "lang": "string", "accepted_at": "string|null" } }, "terms_current": { "keys": { "version": "string", "lang": "string" } }, "terms_outdated": "boolean" }, "optional": { "terms_changes": "array" } } },
+    { "id": "account.consent", "method": "PUT", "path": "/v1/account/consent", "sdk": "setAccountConsent",
+      "core": [{ "file": "nokker/onboarding/http.py", "anchor": "        handler._json(200, {\"scope\": scope, \"granted\": granted})", "keys": ["scope", "granted"] }],
+      "response": { "keys": { "scope": "string", "granted": "boolean" } } },
+
+    { "id": "speech.capability", "method": "GET", "path": "/v1/speech", "sdk": "getSpeechCapability",
+      "core": [
+        { "file": "nokker/voice/web.py", "anchor": "        return {\"available\": True, \"max_chars\": self.max_chars, \"format\": WEB_MIME}", "keys": ["available", "max_chars", "format"] },
+        { "file": "nokker/api/server.py", "anchor": "                cap = {**cap, \"available\": False, \"reason\": \"terms_outdated\"}", "keys": ["reason"] }
+      ],
+      "response": { "keys": { "available": "boolean", "max_chars": "number", "format": "string" }, "optional": { "reason": "string" } } },
+    { "id": "speech.capability.off", "method": "GET", "path": "/v1/speech", "sdk": "getSpeechCapability", "status": 404,
+      "core": [{ "file": "nokker/api/server.py", "anchor": "                self._json(404, {\"error\": {\"code\": \"tts_off\", \"message\": \"lecture à voix haute indisponible\"}})", "keys": ["error", "code", "message"] }],
+      "response": { "keys": { "error": { "keys": { "code": "string", "message": "string" } } } }, "values": { "error.code": "tts_off" } },
+    { "id": "speech.timed", "method": "POST", "path": "/v1/threads/{id}/messages/{index}/speech/timed", "sdk": "timedSpeech",
+      "core": [{ "file": "nokker/voice/tts.py", "anchor": "        return {\"audio\": audio, \"mime\": \"audio/mpeg\", \"words\": words, \"wtimes\": wtimes, \"wdurations\": wdurations}", "keys": ["audio", "mime", "words", "wtimes", "wdurations"] }],
+      "response": { "keys": { "audio": "string", "mime": "string", "words": "array", "wtimes": "array", "wdurations": "array" } } },
+
+    { "id": "connectors.list", "method": "GET", "path": "/v1/connectors", "sdk": "listConnectors",
+      "core": [{ "file": "nokker/connectors/service.py", "anchor": "            return {\"connectors\": self.cards(aid), \"presets\": self.presets()}", "keys": ["connectors", "presets"] }],
+      "response": { "keys": { "connectors": { "items": "#connector_card" }, "presets": "#connector_presets" } } },
+    { "id": "connectors.put", "method": "PUT", "path": "/v1/connectors/{kind}", "sdk": "putConnector",
+      "core": [
+        { "file": "nokker/connectors/service.py", "anchor": "        return {**card(st, kind, self.locality), \"message\": r.message}", "keys": ["message"] },
+        { "file": "nokker/connectors/service.py", "anchor": "    return {\"kind\": kind, \"state\": \"ok\" if st.last_ok_at else \"unverified\", \"settings\": public_settings(kind, st.settings),", "span": 1, "keys": ["kind", "state", "settings", "connected_at", "last_ok_at", "locality"] }
+      ],
+      "response": { "keys": { "kind": "string", "state": "string", "locality": "string", "settings": "object", "connected_at": "string", "last_ok_at": "string|null", "message": "string" } } },
+    { "id": "connectors.test", "method": "POST", "path": "/v1/connectors/{kind}/test", "sdk": "testConnector",
+      "core": [{ "file": "nokker/connectors/service.py", "anchor": "        return {\"ok\": r.ok, \"message\": r.message, \"code\": r.code}", "keys": ["ok", "message", "code"] }],
+      "response": { "keys": { "ok": "boolean", "message": "string", "code": "string|null" } } },
+    { "id": "connectors.delete", "method": "DELETE", "path": "/v1/connectors/{kind}", "sdk": "deleteConnector",
+      "core": [{ "file": "nokker/connectors/http.py", "anchor": "            handler._json(200, {\"revoked\": c.revoke(account.account_id, parts[0]) if parts[0] in KINDS", "keys": ["revoked"] }],
+      "response": { "keys": { "revoked": "boolean" } } },
+    { "id": "connectors.multi.list", "method": "GET", "path": "/v1/connectors", "sdk": "listConnectorsMulti", "env": { "MOCK_CONNECTORS_MULTI": "1" },
+      "core": [
+        { "file": "nokker/connectors/service.py", "anchor": "        return {\"connectors\": mine + shared, \"members\": members, \"presets\": self.presets()}", "keys": ["connectors", "members", "presets"] },
+        { "file": "nokker/connectors/service.py", "anchor": "        members = [{\"account_id\": m.account_id, \"name\": m.name, \"minor\": m.minor}", "keys": ["account_id", "name", "minor"] }
+      ],
+      "response": { "keys": { "connectors": { "items": "#multi_card" }, "members": { "items": { "keys": { "account_id": "string", "name": "string", "minor": "boolean" } } }, "presets": "#connector_presets" } } },
+    { "id": "connectors.multi.add", "method": "POST", "path": "/v1/connectors", "sdk": "createConnector", "env": { "MOCK_CONNECTORS_MULTI": "1" }, "status": 201,
+      "core": [
+        { "file": "nokker/connectors/service.py", "anchor": "        return {**self._card_own(st, [], self._hh(account.account_id)), \"message\": r.message}", "keys": ["message"] },
+        { "file": "nokker/connectors/service.py", "anchor": "        out = {\"id\": st.id, \"kind\": st.kind, \"label\": st.label, \"default\": st.is_default, **card(st, st.kind, self.locality),", "span": 1, "keys": ["id", "kind", "label", "default", "access", "grants"] },
+        { "file": "nokker/connectors/service.py", "anchor": "            return {\"auth\": \"password\"}", "span": 15, "keys": ["auth", "provider", "oauth_account"] },
+        { "file": "nokker/connectors/service.py", "anchor": "    return {\"kind\": kind, \"state\": \"ok\" if st.last_ok_at else \"unverified\", \"settings\": public_settings(kind, st.settings),", "span": 1, "keys": ["state", "settings", "connected_at", "last_ok_at", "locality"] }
+      ],
+      "response": { "keys": { "id": "string", "kind": "string", "label": "string", "default": "boolean", "state": "string", "locality": "string", "access": "string", "auth": "string", "connected_at": "string|null", "last_ok_at": "string|null", "settings": "object", "grants": "array", "message": "string" }, "optional": { "provider": "string|null", "oauth_account": "object" } } },
+    { "id": "connectors.multi.patch", "method": "PATCH", "path": "/v1/connectors/{id}", "sdk": "patchConnector", "env": { "MOCK_CONNECTORS_MULTI": "1" }, "core": [], "response": "#multi_card" },
+    { "id": "connectors.multi.grant", "method": "POST", "path": "/v1/connectors/{id}/grants", "sdk": "grantConnector", "env": { "MOCK_CONNECTORS_MULTI": "1" }, "status": 202,
+      "core": [{ "file": "nokker/connectors/service.py", "anchor": "        return 202, {\"status\": \"pending\", \"approval_id\": approval_id}", "keys": ["status", "approval_id"] }],
+      "response": { "keys": { "status": "string" }, "optional": { "approval_id": "string" } } }
+  ]
+}

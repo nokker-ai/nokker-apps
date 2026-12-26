@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { matches, navViews, settingsAttention, type NavFlags } from "../src/nav/views.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { matches, navViews, opsBetaEnabled, setOpsBetaForTests, settingsAttention, type NavFlags } from "../src/nav/views.js";
 
 const labels = {
   team: "Team",
@@ -23,7 +23,18 @@ describe("navigation de la coque", () => {
     ]);
   });
 
+  afterEach(() => setOpsBetaForTests(false));
+
+  it("Incidents et Plan (beta) : éteints par défaut, même servis par le noyau ; le drapeau VITE_NOKKER_OPS_BETA=1 les montre", () => {
+    expect(opsBetaEnabled()).toBe(false);
+    const served: NavFlags = { ...off, liveIncidents: 2, plan: true };
+    expect(navViews(served, labels).map((x) => x.id)).toEqual(["crew", "connectors", "account"]);
+    setOpsBetaForTests(true);
+    expect(navViews(served, labels).filter((x) => x.group === "work").map((x) => x.id)).toEqual(["crew", "incidents", "plan"]);
+  });
+
   it("tous les drapeaux : 4 vues de travail, 6 réglages, « Mon compte » en dernier ; aucune vue perdue", () => {
+    setOpsBetaForTests(true);
     const v = navViews({ agents: 4, liveIncidents: 2, plan: true, teamInvites: 1, householdInvites: 0, packs: true, code: true, local: true, learning: null }, labels);
     expect(v.filter((x) => x.group === "work").map((x) => x.id)).toEqual(["crew", "code", "incidents", "plan"]);
     expect(v.filter((x) => x.group === "settings").map((x) => x.id)).toEqual(["team", "household", "packs", "connectors", "machine", "account"]);

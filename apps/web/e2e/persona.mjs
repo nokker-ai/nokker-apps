@@ -20,7 +20,7 @@ const MOCK = resolve(WEB, "../../packages/mock-server");
 const STEP_MS = Number(process.env.E2E_STEP_MS ?? 30000);
 const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
 const ALLOWED_4XX = [
-  [404, /\/v1\/(guide|speech|account\/models|capabilities|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|payments\/\w+)(\?|$)/],
+  [404, /\/v1\/(first-steps|guide|speech|account\/models|capabilities|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|payments\/\w+)(\?|$)/],
   [401, /\/v1\/local\//],
 ];
 

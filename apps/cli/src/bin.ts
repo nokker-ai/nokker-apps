@@ -163,7 +163,8 @@ ${t("In a session, /help lists the commands (/sessions, /thread, /diff, /checkpo
 /** Un tour dans le dossier courant, sans terminal interactif. */
 async function runNonInteractive(opts: ParsedArgs): Promise<number> {
   try {
-    const client = new NokkerClient({ baseUrl: opts.serverUrl, userAgent: BRAND.userAgent, surface: "cli", language: () => requestLanguage() });
+    // `nokker -p` : client non interactif, ses fils sont des « automates » (X-Nokker-Client: cli-run) ; la CLI interactive n'envoie PAS cette étiquette.
+    const client = new NokkerClient({ baseUrl: opts.serverUrl, userAgent: BRAND.userAgent, surface: "cli", clientLabel: "cli-run", language: () => requestLanguage() });
     const name = `cli-${process.platform}-batch`;
     const conn = await connect(client, opts.serverUrl, name, {
       user: defaultUser(),

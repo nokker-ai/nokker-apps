@@ -17,7 +17,7 @@ export const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : nu
 export const EMAIL = "alice@example.com";
 export const CODE = "123456";
 export const ALLOWED_4XX = [
-  [404, /\/v1\/(guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites|connectors\/oauth[^?]*)(\?|$)/],
+  [404, /\/v1\/(first-steps|guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|local\/atelier\/scripts|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites|connectors\/oauth[^?]*)(\?|$)/],
   [401, /\/v1\/local\//],
 ];
 export const HA_TOKEN = `e2e-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;

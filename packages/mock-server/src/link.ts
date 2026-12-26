@@ -30,6 +30,10 @@ interface MockMachine {
   createdAt: number;
   lastSeenAt: number | null;
   revoked: boolean;
+  /** Le nom est encore celui que la machine a déclaré (jamais renommée). */
+  nameIsDefault?: boolean;
+  /** Heures (ms) des renommages, pour la limite de 5 par jour. */
+  renames?: number[];
   mirror?: boolean;
 }
 interface MockRemoteApproval {
@@ -194,9 +198,36 @@ export async function handleLink(
   }
   if (method === "GET" && url.pathname === "/v1/link/machines") {
     const list = [...m.machines.values()].filter((mc) => visible(mc, user));
+    const nowSec = Date.now() / 1000;
     return send(200, {
-      machines: [...list.map((mc) => ({ machine_id: mc.id, name: mc.name, kind: "lokkal", host: mc.host, created_at: mc.createdAt, last_seen_at: mc.lastSeenAt })), ...phoneMachines(state, user)],
+      machines: [...list.map((mc) => {
+        const online = mc.lastSeenAt !== null && nowSec - mc.lastSeenAt < 180;
+        return { machine_id: mc.id, name: mc.name, kind: "lokkal", host: mc.host, created_at: mc.createdAt, last_seen_at: mc.lastSeenAt, online, offline_at: online ? null : mc.lastSeenAt, url: `https://${mc.host}`, name_is_default: mc.nameIsDefault !== false };
+      }), ...phoneMachines(state, user)],
     }), true;
+  }
+  // GATEWAY.md §4.1 : le nom de la passerelle, choisi par le compte. Forme du relais, réservés refusés, unique (révoquées
+  // comprises), 5 renommages par jour ; l'ancienne adresse cesse de répondre.
+  const rn = /^\/v1\/link\/machines\/([^/]+)\/rename$/.exec(url.pathname);
+  if (rn && method === "POST") {
+    const mc = m.machines.get(decodeURIComponent(rn[1]!));
+    if (!visible(mc, user)) return send(404, { error: { code: "not_found", message: "machine inconnue" } }), true;
+    const b = await readBody();
+    const name = String(b.name ?? "").trim().toLowerCase();
+    if (!/^(?!-)(?!.*--)[a-z0-9-]{3,30}$/.test(name) || name.endsWith("-")) return send(400, { error: { code: "name_invalid", message: "nom invalide" } }), true;
+    if (/^nokker/.test(name) || ["login", "support", "admin", "relay", "api", "www", "mail", "app", "status", "help", "secure", "account"].includes(name))
+      return send(400, { error: { code: "name_reserved", message: "nom réservé" } }), true;
+    const host = `${name}.gw.example.test`;
+    if ([...m.machines.values()].some((x) => x.id !== mc.id && x.host === host)) return send(409, { error: { code: "name_taken", message: "nom déjà pris" } }), true;
+    const day = Date.now() - 86_400_000;
+    mc.renames = (mc.renames ?? []).filter((t) => t > day);
+    if (mc.renames.length >= 5) return send(429, { error: { code: "rate", message: "5 renommages par jour" } }), true;
+    mc.renames.push(Date.now());
+    const previous = mc.host;
+    mc.name = name;
+    mc.host = host;
+    mc.nameIsDefault = false;
+    return send(200, { machine_id: mc.id, name: mc.name, host: mc.host, url: `https://${mc.host}`, previous_host: previous }), true;
   }
   const ap = /^\/v1\/link\/machines\/([^/]+)\/approvals\/([^/]+)(\/decision)?$/.exec(url.pathname);
   if (ap) {

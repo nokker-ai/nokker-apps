@@ -8,6 +8,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons.js";
 import { tr } from "../i18n/index.js";
 import { orbEnabled, type OrbState } from "./orbState.js";
+import { isLite } from "../visual/liteState.js";
 import "./orb.css";
 
 export function orbLabel(s: Exclude<OrbState, "off">): string {
@@ -15,6 +16,8 @@ export function orbLabel(s: Exclude<OrbState, "off">): string {
 }
 
 function reducedMotion(): boolean {
+  // Rendu sobre (sans carte graphique) : jamais de contexte WebGL ni de boucle d'images pour un décor.
+  if (isLite()) return true;
   try {
     return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   } catch {

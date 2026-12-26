@@ -86,3 +86,32 @@ describe("sessions de code du web servi par Lokkal", () => {
     expect(html).toContain(">/home/alice/projects/api<");
   });
 });
+
+describe("liste des sessions : le compte de bulles", () => {
+  const drawer = (threads: Thread[]): string => {
+    setShellLang("fr");
+    return renderToStaticMarkup(
+      createElement(Drawer, { threads, currentId: null, dropTargetId: null, onSelect: () => undefined, onCreate: () => undefined, onDelete: () => undefined }),
+    );
+  };
+
+  it("« Session Général, 0 bulles » : un fil avec un échange mais sans bulle ouverte n'annonce aucun compte", () => {
+    const html = drawer([{ ...thread("th_1", "Général"), bubble_count: 0, last_snippet: "Bonjour Nina" }]);
+    expect(html).toContain('aria-label="Session Général"');
+    expect(html).not.toMatch(/0 bulles|0 b\./);
+  });
+
+  it("compte inconnu (noyau qui ne l'envoie pas) : rien, pas « undefined bulles »", () => {
+    const { bubble_count: _drop, ...rest } = thread("th_1", "Général");
+    const html = drawer([rest as Thread]);
+    expect(html).toContain('aria-label="Session Général"');
+    expect(html).not.toMatch(/\d+ bulles?|undefined|NaN| b\.</);
+  });
+
+  it("bulles ouvertes : le compte réel est dit (1 bulle, 3 bulles)", () => {
+    const html = drawer([{ ...thread("th_1", "A"), bubble_count: 1 }, { ...thread("th_2", "B"), bubble_count: 3 }]);
+    expect(html).toContain('aria-label="Session A, 1 bulle"');
+    expect(html).toContain('aria-label="Session B, 3 bulles"');
+    expect(html).toContain(">3 b.<");
+  });
+});

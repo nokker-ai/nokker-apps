@@ -181,7 +181,7 @@ export class ChatController {
       const hub = this.hub;
       this.session = await EditorSession.open(this.client, hub, folder, this.opts.fs, {
         resume: opts.resume !== false,
-        texts: editorTexts(this.t),
+        texts: editorTexts(this.t, this.lang),
         ...(opts.threadId ? { threadId: opts.threadId } : {}),
       });
       this.folderNow = folder;

@@ -54,11 +54,12 @@ describe("« Who does what » view model", () => {
   });
   it("words the activity from the core's code, in the interface language, never a core sentence", () => {
     setShellLang("fr");
-    expect(activityText({ code: "approval", tool: "mail_envoyer" })).toBe("attend ton approbation : mail_envoyer");
+    expect(activityText({ code: "approval", tool: "mail_envoyer" })).toBe("attend ton approbation : Une action");
+    expect(activityText({ code: "approval", tool: "lokkal_session" })).toBe("attend ton approbation : Session sur ta machine");
     expect(activityText({ code: "run_failed" })).toBe("le dernier passage a échoué");
     expect(activityText({ code: "snippet", text: "je lis" })).toBe("je lis");
     setShellLang("en");
-    expect(activityText({ code: "approval", tool: "mail_envoyer" })).toBe("waiting for your approval: mail_envoyer");
+    expect(activityText({ code: "approval", tool: "mail_envoyer" })).toBe("waiting for your approval: An action");
     expect(activityText({ code: "agent_paused" })).toBe("agent paused");
     expect(activityText({ code: "future_code" })).toBeNull();
     expect(activityText(null)).toBeNull();

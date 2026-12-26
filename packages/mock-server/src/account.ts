@@ -145,7 +145,10 @@ export async function handleAccount(
 
   const termsState = () => {
     const cur = currentTerms(m.termsLang);
-    return { terms_current: { version: cur.version, lang: cur.lang }, terms_outdated: termsLangOf(m.termsAccepted) === null };
+    const outdated = termsLangOf(m.termsAccepted) === null;
+    // Noyau p2/integ-terms-changes : la liste de ce qui change n'est rendue que si les conditions sont périmées (MOCK_TERMS_CHANGES=1).
+    const changes = outdated && process.env.MOCK_TERMS_CHANGES === "1" ? [{ date: "2026-12-10", sections: ["5"], summary: m.termsLang === "en" ? "§ 5 — Section 5 now lists the data we keep." : "§ 5 — Le § 5 précise les données conservées." }] : undefined;
+    return { terms_current: { version: cur.version, lang: cur.lang }, terms_outdated: outdated, ...(changes ? { terms_changes: changes } : {}) };
   };
 
   /** `GET /v1/account` et la réponse de `PATCH {lang}` : le compte. `lang_is_default` : la langue est celle de la détection. */
@@ -154,7 +157,7 @@ export async function handleAccount(
     send(200, {
       email: `${MOCK_USER}@example.ch`,
       first_name: first,
-      name: memberName(first, `${MOCK_USER}@example.ch`),
+      // Pas de `name` ici : `account_view` du noyau (nokker/onboarding/http.py) ne le rend pas ; seul `PATCH {first_name}` le rend.
       // Noyau (7f1e1215) : `lang` = la langue posée, sinon « fr » (jamais null) ; `lang_is_default` dit que rien n'est posé.
       lang: m.lang ?? "fr",
       lang_is_default: m.lang === null,
@@ -181,7 +184,7 @@ export async function handleAccount(
     // Langue du compte (contrat de dev du 18.11.2026) : `{lang: "fr"|"en"|"de"|"it"|null}` → 200 avec le compte ; null = suivre la détection.
     if (b && typeof b === "object" && "lang" in b && Object.keys(b).length === 1) {
       const v = (b as { lang: unknown }).lang;
-      if (!(v === null || v === "fr" || v === "en" || v === "de" || v === "it")) return send(400, { error: "bad_lang", message: "langue attendue : fr, en, de, it ou null" }), true;
+      if (!(v === null || v === "fr" || v === "en" || v === "de" || v === "it")) return send(400, { error: { code: "bad_lang", valid: ["fr", "en", "de", "it"], message: "langue inconnue : fr, en, de ou it (null : pas de langue de compte)" } }), true; // forme de `_patch_account_lang`
       m.lang = v;
       return accountView(), true;
     }
@@ -226,7 +229,7 @@ export async function handleAccount(
         ...weekWindowUtc(),
         turns: { used: weekUsed, cap: weekCap, over: weekCap !== null && weekUsed > weekCap },
       },
-      month: { turns: { used: 412 } },
+      // Pas de `month` : `TenantLimits.usage` du noyau (nokker/tenancy/limits.py) n'en rend pas.
       ...(householdUsage(state, MOCK_USER) ? { household: householdUsage(state, MOCK_USER) } : {}),
     });
     return true;

@@ -96,7 +96,7 @@ function view(state: MockState, d: Device): unknown {
     next_event: show ? ev : { start: ev.start, all_day: ev.all_day },
     surface: "wall",
     show_brief: show,
-    ...(state.screens ? { screen: state.wallScreen ? { ...state.wallScreen, frame_url: screenFrameUrl(state.wallScreen.html) } : null } : {}),
+    ...(state.screens ? { screen: state.wallScreen ? (process.env.MOCK_SCREENS_FRAME === "0" ? { ...state.wallScreen } : { ...state.wallScreen, frame_url: screenFrameUrl(state.wallScreen.html) }) : null } : {}),
     unavailable,
     at: new Date().toISOString(),
   };

@@ -33,7 +33,13 @@ export function formatMessage(message: string, args: ReadonlyArray<string | numb
 /** Traduction d'un libellé source anglais dans une langue donnée (écrans qui reçoivent `lang`). La clé DOIT être un
  * littéral entre guillemets doubles (le test les relève). */
 export function trIn(lang: Lang, message: string, ...args: Array<string | number>): string {
-  return formatMessage(lang === "fr" ? (FR[message] ?? message) : message, args);
+  return formatMessage(withoutContext(lang === "fr" ? (FR[message] ?? message) : message), args);
+}
+
+/** Une clé peut porter un CONTEXTE « ctx|texte » (le même mot anglais, deux accords français : « task|done » → « faite », « done » → « fait ») :
+ * sans traduction, l'affichage est le texte seul. */
+export function withoutContext(message: string): string {
+  return message.replace(/^[a-z]+\|/, "");
 }
 
 /** Traduction dans la langue de l'interface. */

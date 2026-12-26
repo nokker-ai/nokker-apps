@@ -50,6 +50,34 @@ export function readBillingReturn(search: string): BillingReturn | null {
 const VOUCHER_KEY = "nokker.voucher";
 const VOUCHER_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{2,39}$/;
 
+/** Invitation au foyer (`?household=<id>`, lien du mail d'invitation) : gardée pour la session de l'onglet, pour survivre à
+ * l'inscription ; reprise par l'onglet Foyer, puis oubliée. Valeur illisible ou stockage refusé : rien n'est gardé. */
+const HOUSEHOLD_KEY = "nokker.household_invite";
+const HOUSEHOLD_RE = /^[A-Za-z0-9_-]{6,64}$/;
+export function captureHouseholdInvite(search: string): void {
+  const v = new URLSearchParams(search).get("household");
+  if (!v || !HOUSEHOLD_RE.test(v.trim())) return;
+  try {
+    sessionStorage.setItem(HOUSEHOLD_KEY, v.trim());
+  } catch {
+    /* stockage indisponible : l'invitation reste dans l'onglet Foyer */
+  }
+}
+export function recallHouseholdInvite(): string | null {
+  try {
+    return sessionStorage.getItem(HOUSEHOLD_KEY);
+  } catch {
+    return null;
+  }
+}
+export function forgetHouseholdInvite(): void {
+  try {
+    sessionStorage.removeItem(HOUSEHOLD_KEY);
+  } catch {
+    /* rien à oublier */
+  }
+}
+
 export function captureVoucher(search: string): void {
   const q = new URLSearchParams(search);
   // `?oauth=error&code=denied` : le code d'erreur d'un retour OAuth n'est pas un code d'essai.

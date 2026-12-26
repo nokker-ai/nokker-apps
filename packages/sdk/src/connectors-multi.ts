@@ -43,7 +43,8 @@ export interface MultiConnector {
   auth?: "password" | "oauth";
   provider?: string;
   /** `connectors` : services encore reliés à ce compte (le jeton est révoqué avec le dernier). */
-  oauth_account?: { id: string; email: string; state: "ok" | "reconnect"; connectors: number };
+  /** `message` : phrase du noyau (langue de la personne) pour un compte à l'état `reconnect`, p. ex. Google qui demande de relier chaque semaine pendant la bêta. */
+  oauth_account?: { id: string; email: string; state: "ok" | "reconnect"; connectors: number; message?: string };
   /** Réglages publics ; partagé avec moi : `address` seulement (mail). */
   settings?: Record<string, string | number>;
   connected_at?: string | null;

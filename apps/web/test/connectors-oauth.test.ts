@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { MultiConnector } from "@nokker-apps/sdk";
 import { captureOAuthReturn, captureVoucher, cleanAccountUrl, forgetVoucher, readOAuthReturn, recallVoucher, takeOAuthReturn } from "../src/account/links.js";
-import { buildPasswordKindRequest, connectLabelKey, connectorAddress, entryOf, labelProblem, oauthAccounts, oauthReturnKey, shownKinds } from "../src/connectors/ConnectorsMulti.js";
+import { buildPasswordKindRequest, connectLabelKey, connectorAddress, entryOf, labelProblem, mergeCreated, oauthAccounts, oauthReturnKey, shownKinds } from "../src/connectors/ConnectorsMulti.js";
 
 const c = (o: Partial<MultiConnector>): MultiConnector => ({ id: "x", kind: "mail", label: "x", default: false, state: "ok", access: "owner", ...o });
 const presets = {
@@ -9,7 +9,7 @@ const presets = {
   kinds: ["mail", "calendar", "contacts", "files", "tasks"] as MultiConnector["kind"][],
   oauth: [
     { provider: "microsoft", services: ["mail", "calendar", "contacts", "files", "tasks"] as MultiConnector["kind"][], enabled: true },
-    { provider: "google", services: ["calendar", "contacts", "tasks"] as MultiConnector["kind"][], enabled: true },
+    { provider: "google", services: ["mail", "calendar", "contacts", "tasks"] as MultiConnector["kind"][], enabled: true },
     { provider: "google", services: ["files"] as MultiConnector["kind"][], enabled: true, picker: { developer_key: "k", app_id: "1" } },
   ],
 };
@@ -70,6 +70,31 @@ describe("écran OAuth", () => {
     // Google éteint : le noyau envoie l'entrée Drive sans `picker`, elle reste « Connecter Google Drive ».
     expect(connectLabelKey({ provider: "google", services: ["files"], enabled: false } as never)).toBe("cmConnectDrive");
     expect(connectLabelKey({ provider: "google", services: ["calendar"], enabled: false } as never)).toBe("cmConnectGoogle");
+  });
+
+  it("Google propose le mail avec l'agenda ; un compte à reconnecter porte la phrase du noyau", () => {
+    const google = presets.oauth.find((o) => o.provider === "google" && !o.picker)!;
+    expect(google.services).toContain("mail");
+    expect(connectLabelKey(google)).toBe("cmConnectGoogle");
+    const msg = "Google demande de relier ton compte chaque semaine pendant la bêta.";
+    const g = oauthAccounts([
+      c({ id: "1", kind: "mail", auth: "oauth", provider: "google", oauth_account: { id: "oa_g", email: "a@gmail.com", state: "reconnect", connectors: 2, message: msg } }),
+      c({ id: "2", kind: "calendar", auth: "oauth", provider: "google", oauth_account: { id: "oa_g", email: "a@gmail.com", state: "reconnect", connectors: 2, message: msg } }),
+    ]);
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ state: "reconnect", message: msg, kinds: ["mail", "calendar"] });
+    // Sans phrase du noyau (compte à jour ou noyau plus ancien) : rien d'inventé.
+    expect(oauthAccounts([c({ id: "3", kind: "mail", auth: "oauth", provider: "google", oauth_account: { id: "oa_h", email: "b@gmail.com", state: "ok", connectors: 1 } })])[0]!.message).toBeUndefined();
+  });
+
+  it("une connexion tout juste créée s'affiche avant la relecture (plus de « Aucune boîte reliée. » pendant ce temps)", () => {
+    const before = { connectors: [c({ id: "1", kind: "calendar" })], presets };
+    const made = c({ id: "2", kind: "mail" });
+    const after = mergeCreated(before, made)!;
+    expect(after.connectors.map((x) => x.id)).toEqual(["1", "2"]);
+    expect(mergeCreated(after, { ...made, label: "relu" })!.connectors.filter((x) => x.id === "2")).toHaveLength(1); // la relecture la remplace
+    expect(mergeCreated(null, made)).toBeNull();
+    expect(before.connectors).toHaveLength(1); // l'état précédent n'est pas modifié
   });
 
   it("adresse affichée : jamais le nom d'origine d'un iCal (il resterait après un renommage)", () => {

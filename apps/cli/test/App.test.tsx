@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBubble, startMockServer, type MockServerHandle } from "@nokker-apps/mock-server";
 import { App } from "../src/ui/App.js";
+import { frameHas } from "./frame.js";
 
 let dir: string;
 let mock: MockServerHandle;
@@ -18,13 +19,6 @@ async function decide(r: { stdin: { write: (s: string) => void } }, key: string)
   r.stdin.write(key);
   await wait(700);
   r.stdin.write("\r");
-}
-async function frameHas(r: ReturnType<typeof render>, text: string, ms = 10_000): Promise<void> {
-  const t0 = Date.now();
-  while (!(r.lastFrame() ?? "").includes(text)) {
-    if (Date.now() - t0 > ms) throw new Error(`absent : ${text}\n${r.lastFrame()}`);
-    await wait(25);
-  }
 }
 
 beforeAll(async () => {

@@ -25,11 +25,20 @@ export interface HouseAgent {
   tier: string;
   /** `false`: the agent answers with a fixed sentence, without a model. */
   available: boolean;
+  /** Why it is not available (core a90d4634) : a short code, and a sentence in each language to show instead of « not available ». */
+  unavailable_reason?: string;
+  unavailable_hint?: { fr?: string; en?: string };
   /** This member may address it (`@slug`). */
   may_address: boolean;
   /** The agent that answers a message without a mention (`intendant`). */
   default: boolean;
   audience: "all" | "adults";
+}
+
+/** The sentence that says why an agent is not available, in the interface language (`null` : the core says nothing). */
+export function unavailableHint(a: Pick<HouseAgent, "unavailable_hint">, lang: "fr" | "en"): string | null {
+  const h = a.unavailable_hint;
+  return (lang === "fr" ? h?.fr ?? h?.en : h?.en ?? h?.fr)?.trim() || null;
 }
 
 export interface HouseView {

@@ -25,7 +25,7 @@ const EMAIL = "alice@example.com";
 const CODE = "123456";
 // /v1/guide : le build de prod (E2E_PREVIEW=1) allume le guide, que le mock de cette recette ne sert pas (404).
 const ALLOWED_4XX = [
-  [404, /\/v1\/(guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites)(\?|$)/],
+  [404, /\/v1\/(first-steps|guide|packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|local\/atelier\/scripts|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites)(\?|$)/],
   [401, /\/v1\/local\//],
 ];
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
@@ -59,11 +59,11 @@ async function waitHttp(url, ms = 40000) {
   throw new Error(`${url} injoignable`);
 }
 
-async function servers(outdated) {
+async function servers(outdated, extra = {}) {
   const mockPort = await freePort();
   const webPort = await freePort();
   const cfg = mkdtempSync(join(tmpdir(), "nokker-e2e-terms-"));
-  const env = { ...process.env, NOKKER_CONFIG_DIR_OVERRIDE: cfg, MOCK_PORT: String(mockPort), ...(outdated ? { MOCK_TERMS_OUTDATED: "1" } : {}) };
+  const env = { ...process.env, NOKKER_CONFIG_DIR_OVERRIDE: cfg, MOCK_PORT: String(mockPort), ...(outdated ? { MOCK_TERMS_OUTDATED: "1" } : {}), ...extra };
   const procs = [
     spawn("npx", ["tsx", "src/run.ts"], { cwd: MOCK, env, stdio: ["ignore", "ignore", "inherit"], detached: true }),
     spawn("npx", [...webCommand(), "--port", String(webPort), "--strictPort", "--host", "127.0.0.1"], {
@@ -165,7 +165,41 @@ async function current(page, s) {
   if (await page.locator("[data-terms-reaccept]").count()) throw new StepError("écran de réacceptation alors que les conditions sont à jour");
 }
 
+/** Avec `terms_changes` : bandeau NON bloquant (l'app reste utilisable), résumé et § visibles, « J'ai compris » le retire. */
+async function banner(page, s, dev) {
+  await login(page, s.base);
+  await page.waitForSelector("#nk-composer", { timeout: STEP_MS }).catch(() => {
+    throw new StepError("l'app n'est pas utilisable derrière le bandeau");
+  });
+  await until(page, "bandeau des conditions", () => !!document.querySelector("[data-terms-banner]"));
+  if (await page.locator("[data-terms-reaccept]").count()) throw new StepError("l'écran bloquant s'affiche alors que la liste des changements est là");
+  const txt = await page.locator("[data-terms-banner]").innerText();
+  if ((txt.match(/§ 5 —/g) ?? []).length !== 1 || /§ 5 · § 5/.test(txt)) throw new StepError(`« § 5 » répété dans le bandeau : « ${txt} »`);
+  if (!/§ 5/.test(txt) || !/(données conservées|data we keep)/.test(txt)) throw new StepError(`bandeau sans § ni résumé : « ${txt} »`);
+  await noOverflow(page, "bandeau");
+  await shot(page, `${dev}-banner`);
+  await page.getByRole("button", { name: en(dev) ? "Read the full text" : "Lire le texte complet" }).click();
+  await until(page, "texte complet dans le bandeau", () => !!document.querySelector("[data-terms-banner] .ob-terms")?.textContent?.match(/Nokker/));
+  await noOverflow(page, "bandeau ouvert");
+  // The voice is locked while the terms are to accept again: « Listen » shows disabled with its reason (not absent).
+  await page.fill("#nk-composer", "hello");
+  await page.click("button.send");
+  await until(page, "« Écouter » verrouillé sous la réponse", () => { const b = document.querySelector(".listen-btn"); return !!b && b.disabled && !!document.querySelector("[data-listen-locked]"); });
+  const hint = await page.locator("[data-listen-locked]").first().innerText();
+  if (!/(Accepte les nouvelles conditions pour activer la voix|Accept the new terms to turn on the voice)/.test(hint)) throw new StepError(`l'indice de voix verrouillée : « ${hint} »`);
+  await page.locator("[data-terms-ack]").click();
+  await until(page, "bandeau retiré", () => !document.querySelector("[data-terms-banner]"));
+  // Without reloading the page: the voice comes back (button enabled, no lock hint).
+  await until(page, "« Écouter » disponible sans recharger", () => { const b = document.querySelector(".listen-btn"); return !!b && !b.disabled && !document.querySelector("[data-listen-locked]"); });
+  await shot(page, `${dev}-voice-back`);
+  await page.reload();
+  await page.waitForSelector("#nk-composer", { timeout: STEP_MS });
+  await page.waitForTimeout(800);
+  if (await page.locator("[data-terms-banner], [data-terms-reaccept]").count()) throw new StepError("le bandeau revient après l'accord");
+}
+
 const JOURNEYS = [
+  ["banner", banner, true, { MOCK_TERMS_CHANGES: "1", MOCK_TTS: "1" }],
   ["reaccept", reaccept, true],
   ["current", current, false],
 ];
@@ -173,9 +207,9 @@ const JOURNEYS = [
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
 const report = [];
 let failed = 0;
-for (const [name, fn, outdated] of JOURNEYS) {
+for (const [name, fn, outdated, extra] of JOURNEYS) {
   for (const [dev, opts] of DEVICES) {
-    const s = await servers(outdated);
+    const s = await servers(outdated, extra);
     const ctx = await browser.newContext(opts);
     const page = await ctx.newPage();
     if (dev.includes("dark")) await page.addInitScript(() => localStorage.setItem("nokker.web.theme", JSON.stringify("dark")));

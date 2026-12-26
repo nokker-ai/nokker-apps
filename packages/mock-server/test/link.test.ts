@@ -71,7 +71,11 @@ describe("mes machines", () => {
     const { machine_id } = await c.decideLink(code, "approve");
     const { machines } = await c.listMachines();
     expect(machines).toEqual([
-      { machine_id, name: "Atelier", kind: "lokkal", host: expect.stringMatching(/^atelier\./), created_at: expect.any(Number), last_seen_at: null },
+      {
+        machine_id, name: "Atelier", kind: "lokkal", host: expect.stringMatching(/^atelier\./), created_at: expect.any(Number), last_seen_at: null,
+        // GATEWAY.md §4.1 : état, adresse, nom par défaut.
+        online: false, offline_at: null, url: expect.stringMatching(/^https:\/\/atelier\./), name_is_default: true,
+      },
     ]);
     expect(await c.revokeMachine(machine_id!)).toEqual({ revoked: true });
     expect((await c.listMachines()).machines).toEqual([]);

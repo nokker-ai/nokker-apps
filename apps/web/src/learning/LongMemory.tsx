@@ -4,11 +4,11 @@
  * personnelle ; un membre qui écrit passe par la relecture du foyer (202). Contrat : /v1/memory/long.
  */
 import React, { useCallback, useEffect, useState } from "react";
-import type { LongKind, LongNote, NokkerClient } from "@nokker-apps/sdk";
+import { NokkerApiError, type LongKind, type LongNote, type NokkerClient } from "@nokker-apps/sdk";
 import { tr } from "../i18n/index.js";
 import type { Lang } from "../onboarding/i18n.js";
 import "./long-memory.css";
-import { errorCode, learningError, when } from "./model.js";
+import { errorCode, learningError, memoryPaneState, noticesOnConfirmOpen, when } from "./model.js";
 
 const TITLE_MAX = 120;
 const TEXT_MAX = 1500;
@@ -21,6 +21,19 @@ function noteError(e: unknown): string {
   return errorCode(e) === "bad_note" ? tr("This note is too long or empty (title 120, text 1500 characters).") : learningError(e);
 }
 
+/** Efface les notes une à une (aucune route en lot) ; rend le nombre de refus. Une note déjà partie (404) compte comme effacée. */
+export async function eraseAllNotes(client: Pick<NokkerClient, "deleteLongNote">, names: string[]): Promise<number> {
+  let failed = 0;
+  for (const n of names) {
+    try {
+      await client.deleteLongNote(n);
+    } catch (e) {
+      if (!(e instanceof NokkerApiError && e.status === 404)) failed += 1;
+    }
+  }
+  return failed;
+}
+
 export function LongMemoryPane({ client, lang }: { client: NokkerClient; lang: Lang }): React.ReactElement {
   const [notes, setNotes] = useState<LongNote[] | null>(null);
   const [title, setTitle] = useState("");
@@ -30,11 +43,16 @@ export function LongMemoryPane({ client, lang }: { client: NokkerClient; lang: L
   const [info, setInfo] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(() => {
     client.getLongMemory().then(
-      (r) => setNotes(r.notes),
-      (e) => setErr(noteError(e)),
+      (r) => {
+        setLoadFailed(false);
+        setNotes(r.notes);
+      },
+      () => setLoadFailed(true),
     );
   }, [client]);
   useEffect(load, [load]);
@@ -76,6 +94,30 @@ export function LongMemoryPane({ client, lang }: { client: NokkerClient; lang: L
     }
   };
 
+  const removeAll = async (): Promise<void> => {
+    setBusy(true);
+    setErr(null);
+    setInfo(null);
+    try {
+      const total = (notes ?? []).length;
+      const failed = await eraseAllNotes(client, (notes ?? []).map((n) => n.name));
+      if (failed > 0) setErr(failed === 1 ? tr("1 note could not be deleted.") : tr("{0} notes could not be deleted.", failed));
+      const done = total - failed;
+      if (done > 0) setInfo(done === 1 ? tr("1 note deleted.") : tr("{0} notes deleted.", done));
+    } finally {
+      setConfirmAll(false);
+      setBusy(false);
+      load();
+    }
+  };
+
+  const openConfirm = (open: () => void): void => {
+    const n = noticesOnConfirmOpen({ info, err });
+    setInfo(n.info);
+    setErr(n.err);
+    open();
+  };
+  const pane = memoryPaneState(notes, loadFailed);
   return (
     <div className="lrn-pane">
       <p className="fine">{tr("What Nina remembers about you. You decide what stays.")}</p>
@@ -89,8 +131,35 @@ export function LongMemoryPane({ client, lang }: { client: NokkerClient; lang: L
           {info}
         </p>
       ) : null}
-      {notes === null && !err ? <p className="fine">{tr("Loading…")}</p> : null}
-      {notes && notes.length === 0 ? <p className="fine lrn-empty">{tr("Nothing remembered yet.")}</p> : null}
+      {pane === "unavailable" ? (
+        <p className="error" role="alert" data-memory-unavailable>
+          {tr("Memory is unavailable right now. Try again in a moment.")}{" "}
+          <button type="button" className="btn btn-ghost" onClick={load}>
+            {tr("Try again")}
+          </button>
+        </p>
+      ) : null}
+      {pane === "loading" && !err ? <p className="fine">{tr("Loading…")}</p> : null}
+      {pane === "empty" ? <p className="fine lrn-empty">{tr("Nothing remembered yet.")}</p> : null}
+      {notes && notes.length ? (
+        <div className="lrn-actions" data-erase-all>
+          {confirmAll ? (
+            <>
+              <span className="fine">{(notes.length === 1 ? tr("Delete this note?") : tr("Delete your {0} notes? This cannot be undone.", notes.length))}</span>
+              <button type="button" className="btn btn-brass" disabled={busy} onClick={() => void removeAll()} data-erase-all-yes>
+                {tr("Yes, delete all")}
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setConfirmAll(false)}>
+                {tr("Cancel")}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => openConfirm(() => setConfirmAll(true))} data-erase-all-ask>
+              {tr("Delete all my notes")}
+            </button>
+          )}
+        </div>
+      ) : null}
       {notes && notes.length ? (
         <ul className="lrn-cards">
           {notes.map((n) => (
@@ -116,7 +185,7 @@ export function LongMemoryPane({ client, lang }: { client: NokkerClient; lang: L
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setConfirm(n.name)}>
+                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => openConfirm(() => setConfirm(n.name))}>
                     {tr("Delete")}
                   </button>
                 )}

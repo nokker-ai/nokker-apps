@@ -8,8 +8,16 @@ import { tr } from "../i18n/index.js";
 
 export const RedactContext = createContext<RedactDict>({});
 
-export function MaskedText({ text }: { text: string }): React.ReactElement {
+/** Marqueur posé par le NOYAU après caviardage d'un secret (`[secret:password-ab12…]`) : jamais montré tel quel (il porte une
+ * trace du secret). Un mot de passe devient « mot de passe masqué », tout autre secret « secret masqué ». */
+const SERVER_SECRET = /\[secret:([a-z][a-z0-9_]*)-[A-Za-z0-9_-]+\]/g;
+export function hideServerSecrets(text: string): string {
+  return text.replace(SERVER_SECRET, (_m, kind: string) => (kind === "password" ? tr("password hidden") : tr("secret hidden")));
+}
+
+export function MaskedText({ text: raw }: { text: string }): React.ReactElement {
   const dict = useContext(RedactContext);
+  const text = raw.includes("[secret:") ? hideServerSecrets(raw) : raw;
   if (!text.includes("⟦")) return <>{text}</>;
   return (
     <>

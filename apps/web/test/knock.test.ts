@@ -3,12 +3,27 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { knockStore, knockUnsupported } from "../src/knock/controller.js";
 import { knockStateText, unsupportedText } from "../src/knock/KnockCard.js";
-import { setShellLang } from "../src/i18n/index.js";
+import { setShellLang, tr } from "../src/i18n/index.js";
 
 afterEach(() => setShellLang(null));
 const pub = join(__dirname, "..", "public");
 type W = Parameters<typeof knockUnsupported>[0];
 const win = (o: Record<string, unknown>): W => ({ isSecureContext: true, navigator: { mediaDevices: { getUserMedia: () => undefined } }, AudioContext: function () {}, AudioWorkletNode: function () {}, ...o }) as unknown as W;
+
+describe("after the knock: invite to type, no voice capture on the web", () => {
+  it("toast and pill texts (en keys, fr translations)", () => {
+    expect(tr("Type your message")).toBe("Type your message");
+    expect(tr("Listening for knocks")).toBe("Listening for knocks");
+    setShellLang("fr");
+    expect(tr("Type your message")).toBe("Écris ton message");
+    expect(tr("Listening for knocks")).toBe("À l'écoute des coups");
+  });
+  it("App.tsx toasts the invitation, not the bare knock", () => {
+    const app = readFileSync(join(__dirname, "..", "src", "App.tsx"), "utf8");
+    expect(app).toContain('toast(tr("Type your message"))');
+    expect(app).not.toContain('toast(tr("Knock knock knock"))');
+  });
+});
 
 describe("knock to call (KNOCK.md §7)", () => {
   it("off by default, nothing listening", () => {

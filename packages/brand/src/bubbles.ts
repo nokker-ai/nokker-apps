@@ -1,7 +1,7 @@
 // Couleurs, icônes et libellés des bulles — côté client UNIQUEMENT (BUBBLES.md §2 : « couleurs côté client
 // (packages/brand), jamais dans l'API »). Couleur + icône + libellé ensemble : la couleur n'est jamais le seul signal.
 
-export type BubbleKindName = "monitor" | "search" | "notify" | "timer" | "script" | "media" | "artifact" | "agent_draft" | "approval" | "handoff" | "plan_split" | "brief" | "pack_agents" | "cast" | "pointer";
+export type BubbleKindName = "monitor" | "search" | "notify" | "timer" | "script" | "media" | "artifact" | "agent_draft" | "approval" | "handoff" | "plan_split" | "brief" | "pack_agents" | "cast" | "pointer" | "file";
 
 export interface BubbleKindTheme {
   label: string;
@@ -32,6 +32,7 @@ export const BUBBLE_THEME: Record<BubbleKindName, BubbleKindTheme> = {
   brief: { label: "Brief", color: "#F2C94C", rgb: "242,201,76", light: "#7A5A00", lightRgb: "122,90,0", icon: "bell" },
   pack_agents: { label: "Pack agents", color: "#5FD4C8", rgb: "95,212,200", light: "#0B6E67", lightRgb: "11,110,103", icon: "bot" },
   cast: { label: "Screen", color: "#8FB8FF", rgb: "143,184,255", light: "#2A5DB0", lightRgb: "42,93,176", icon: "screen" },
+  file: { label: "File", color: "#7BD3A7", rgb: "123,211,167", light: "#0F6B45", lightRgb: "15,107,69", icon: "page" },
   pointer: { label: "Show me", color: "#FF6B57", rgb: "255,107,87", light: "#B3261E", lightRgb: "179,38,30", icon: "pointer" },
 };
 
@@ -60,6 +61,7 @@ export const BUBBLE_LABEL_FR: Record<BubbleKindName, string> = {
   script: "Script",
   media: "Aperçu",
   artifact: "Page",
+  file: "Fichier",
   agent_draft: "Nouvel agent",
   approval: "Approbation",
   handoff: "Relais",

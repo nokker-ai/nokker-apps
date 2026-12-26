@@ -28,6 +28,11 @@ describe("liste unique cloud + machines (LOKKAL-PHONE §1.2)", () => {
     expect(mirrorOf("t1")).toBeNull();
     expect(offlineMinutes({ ageS: 720 })).toBe(12);
   });
+  it("un fil épinglé (Premiers pas) reste en tête de la liste unique, même plus ancien", () => {
+    const pinned = { ...th("th_fs", "2026-11-01T00:00:00Z", "Premiers pas"), pinned: true, kind: "first_steps" } as Thread;
+    const rows = unifiedRows([th("t1", "2026-11-06T08:00:00Z"), pinned], [mc("mc_b", "gmk", true)], { mc_b: [th("b1", "2026-11-06T10:00:00Z")] });
+    expect(rows.map((r) => r.id)).toEqual(["th_fs", "b1", "t1"]);
+  });
   it("routes : ancien lien cloud, lien d'une machine, bulle conservée ; base de la passerelle", () => {
     expect(parseThreadRoute("#/t/th_1")).toEqual({ origin: CLOUD, id: "th_1" });
     expect(parseThreadRoute("#/t/th_1/b/bb_2")).toEqual({ origin: CLOUD, id: "th_1", bubble: "bb_2" });

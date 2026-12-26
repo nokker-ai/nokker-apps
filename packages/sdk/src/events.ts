@@ -73,6 +73,8 @@ export interface BackoffPolicy {
 export const DEFAULT_BACKOFF: BackoffPolicy = { initialMs: 500, maxMs: 15_000, factor: 2 };
 
 export interface SubscribeEventsOptions {
+  /** En-têtes ajoutés à la requête (ex. `X-Nokker-Kinds`). */
+  headers?: Record<string, string>;
   baseUrl: string;
   /** Jeton, ou fonction relue à chaque (re)connexion : un jeton renouvelé (passerelle, 15 min) sert au prochain essai. */
   token: string | (() => string);
@@ -125,6 +127,7 @@ export function subscribeEvents(opts: SubscribeEventsOptions): EventSubscription
           headers: {
             Authorization: `Bearer ${typeof opts.token === "function" ? opts.token() : opts.token}`,
             Accept: "text/event-stream",
+            ...(opts.headers ?? {}),
             ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}),
           },
           signal: controller.signal,

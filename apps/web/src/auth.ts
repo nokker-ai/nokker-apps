@@ -12,6 +12,7 @@
 import { NokkerApiError, NokkerClient, generateDeviceKeyPair, signChallenge, type AcceptInvitationResult } from "@nokker-apps/sdk";
 import { tr } from "./i18n/index.js";
 import { registerPasskey, signDecisionWithPasskey } from "./webauthn.js";
+import { STRONG_STORAGE, readStrongDevice } from "./devices/strong.js";
 import { takeLocalToken } from "./onboarding/localToken.js";
 import { clearOffline } from "./offline/cache.js";
 import { AUTHORIZE_BASE, GatewayAuthError, RETRY_MS, beginLogin, completeCallback, gatewayHost, refreshDelayMs, refreshToken, type GatewayToken } from "./gateway/auth.js";
@@ -92,7 +93,13 @@ async function deviceKeySession(client: NokkerClient, key: StoredKey): Promise<A
   return {
     mode: "device-key",
     user: session.user,
-    signDecision: async (ch, decision) => ({ device_id: key.deviceId, signature: await signChallenge(key.privateKey, ch, decision) }),
+    signDecision: async (ch, decision) => {
+      // Une passkey approuvée de CE navigateur (appareil fort, co-signée) décide à la place de la clé de connexion, qui ne
+      // vaut que pour les cartes ordinaires (APPROVALS.md §3.1ter).
+      const strong = readStrongDevice();
+      if (strong?.approved) return { device_id: strong.deviceId, webauthn: await signDecisionWithPasskey(strong.credentialIdB64Url, ch, decision) };
+      return { device_id: key.deviceId, signature: await signChallenge(key.privateKey, ch, decision) };
+    },
   };
 }
 
@@ -124,6 +131,7 @@ export async function forgetDevice(): Promise<void> {
   await clearOffline();
   try {
     localStorage.removeItem(PASSKEY_STORAGE);
+    localStorage.removeItem(STRONG_STORAGE); // la passkey d'appareil fort part avec l'appareil
   } catch {
     /* stockage indisponible */
   }
@@ -149,11 +157,25 @@ async function deviceKeyLogin(client: NokkerClient, stored: StoredKey): Promise<
 
 export const deviceName = (): string => `web-${navigator.platform || tr("browser")}`;
 
-/** Connexion par code reçu par mail : la clé NON extractible est générée ici, le serveur l'enregistre comme
+/** La clé de connexion déjà rangée dans IndexedDB, si elle est lisible : une reconnexion la PRÉSENTE de nouveau (le noyau, depuis
+ * 21a924dd, réutilise l'appareil de la même clé publique et plafonne les appareils de connexion à 5 par compte) au lieu d'en créer
+ * une neuve, qui ferait un appareil de plus à chaque connexion. */
+export function usableStoredKey(stored: StoredKey | undefined): StoredKey | null {
+  if (!stored || typeof stored.publicKeySpkiB64Url !== "string" || stored.publicKeySpkiB64Url === "") return null;
+  if (typeof CryptoKey !== "undefined" && !(stored.privateKey instanceof CryptoKey)) return null;
+  return stored;
+}
+
+async function loginKeyPair(): Promise<{ privateKey: unknown; publicKeySpkiB64Url: string }> {
+  const kept = usableStoredKey(await readStoredDeviceKey());
+  return kept ?? (await generateDeviceKeyPair());
+}
+
+/** Connexion par code reçu par mail : la clé NON extractible est celle déjà rangée, sinon générée ici, le serveur l'enregistre comme
  * appareil actif (le code prouve la boîte mail) ; la session se reprend ensuite par `restoreLogin`. */
 export async function loginWithEmailCode(client: NokkerClient, email: string, code: string): Promise<void> {
   if (!isSecure()) throw new Error("insecure_context");
-  const pair = await generateDeviceKeyPair();
+  const pair = await loginKeyPair();
   const res = await client.verifyEmailCode({ email, code, name: deviceName(), public_key_spki: pair.publicKeySpkiB64Url });
   await storeDeviceKey(buildStoredKey(res.device_id, pair));
 }
@@ -161,7 +183,7 @@ export async function loginWithEmailCode(client: NokkerClient, email: string, co
 /** Retour de la connexion Google (`/auth/callback#ticket=…`) : même principe, le ticket tient lieu de code. */
 export async function loginWithGoogleTicket(client: NokkerClient, ticket: string): Promise<void> {
   if (!isSecure()) throw new Error("insecure_context");
-  const pair = await generateDeviceKeyPair();
+  const pair = await loginKeyPair();
   const res = await client.exchangeGoogleTicket({ ticket, name: deviceName(), public_key_spki: pair.publicKeySpkiB64Url });
   await storeDeviceKey(buildStoredKey(res.device_id, pair));
 }

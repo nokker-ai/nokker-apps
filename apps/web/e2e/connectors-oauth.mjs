@@ -25,7 +25,7 @@ const SHOTS = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
 const EMAIL = "alice@example.com";
 const CODE = "123456";
 const ALLOWED_4XX = [
-  [404, /\/v1\/(packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites)(\?|$)/],
+  [404, /\/v1\/(packs|code\/sessions|household\/invitations\/received|sso\/connections|glance\/devices|house|presence|memory\/consolidation\/runs|local\/folder\/runs|local\/atelier\/scripts|payments\/budgets|payments\/mandates|payments\/method|speech|account\/models|capabilities|local\/sites)(\?|$)/],
   [401, /\/v1\/local\//],
 ];
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
@@ -164,6 +164,22 @@ async function journey(page, s, dev) {
   await noOverflow(page, "départ");
   await shot(page, `${dev}-0-start`);
 
+  // La PREMIÈRE liste des boîtes mail propose « Outlook / Hotmail / Microsoft 365 » (2e entrée, après Gmail) : elle lance le flux Microsoft.
+  const mailSec = page.locator("[data-cm-kind=mail]");
+  await mailSec.getByRole("button", { name: E ? "Add a mailbox" : "Ajouter une boîte" }).click();
+  const addForm = page.locator('[data-cm-add="mail"]');
+  const opts = await addForm.locator("select[name=preset] option").evaluateAll((l) => l.map((o) => ({ v: o.value, t: o.textContent, d: o.disabled })));
+  if (opts[1]?.t !== "Outlook / Hotmail / Microsoft 365" || opts[1].d) throw new StepError(`Outlook n'est pas la 2e entrée de la liste : ${JSON.stringify(opts.slice(0, 3))}`);
+  if (opts.filter((o) => /Outlook/.test(o.t ?? "")).length !== 1) throw new StepError("Outlook apparaît plusieurs fois dans la liste");
+  await addForm.locator("select[name=preset]").selectOption({ index: 1 });
+  if (await addForm.locator("input[name=secret], input[name=address]").count()) throw new StepError("des champs mot de passe s'affichent pour Outlook");
+  await noOverflow(page, "Outlook dans la liste");
+  await shot(page, `${dev}-0b-outlook-entry`);
+  await addForm.locator('[data-connect="microsoft"]').click();
+  await provider(page, "microsoft", { deny: true });
+  await back(page, "Outlook par la liste mail (refus)");
+  if (!(await page.locator('[data-oauth-return="error"][data-oauth-code="denied"]').count())) throw new StepError("l'entrée Outlook de la liste ne passe pas par le flux Microsoft");
+
   // Microsoft : mail, agenda, contacts demandés ; contacts décoché chez le fournisseur.
   await page.locator('[data-cm-oauth] [data-connect="microsoft"]').click();
   const form = page.locator('[data-connect-form="microsoft"]');
@@ -252,6 +268,11 @@ async function oauthOff(page, s, dev) {
   await page.waitForTimeout(500);
   if (await page.locator("[data-cm-oauth]").count()) throw new StepError("« Comptes reliés » affiché alors que connectors_oauth est faux");
   if (await page.locator("[data-cm-kind=contacts]").count()) throw new StepError("section contacts sans OAuth");
+  // Microsoft pas allumé (mail_soon contient outlook) : l'entrée reste dans la liste, désactivée, avec « bientôt ».
+  await page.locator("[data-cm-kind=mail]").getByRole("button", { name: /Add a mailbox|Ajouter une boîte/ }).click();
+  const soonOpts = await page.locator('[data-cm-add="mail"] select[name=preset] option').evaluateAll((l) => l.map((o) => ({ t: o.textContent ?? "", d: o.disabled })));
+  const soonOutlook = soonOpts.filter((o) => /Outlook/.test(o.t));
+  if (soonOutlook.length !== 1 || !soonOutlook[0].d || !/(bientôt|coming soon)/.test(soonOutlook[0].t)) throw new StepError(`Outlook « bientôt » attendu, désactivé : ${JSON.stringify(soonOutlook)}`);
   await noOverflow(page, "OAuth éteint");
   void dev;
 }

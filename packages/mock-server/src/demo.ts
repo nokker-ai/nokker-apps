@@ -343,7 +343,9 @@ function searchResultsFor(query: string): SearchResult[] {
         ["https://github.com/search", `Repositories around “${query}”`, "Related open-source projects (demo).", "github.com", "repo"],
         ["https://news.ycombinator.com/", `Discussion: ${query}`, "Experience reports and links (demo).", "news.ycombinator.com", "article"],
       ];
-  return base.map(([url, title, snippet, site, kind]) => {
+  // « 8 sources » / « eight » / « huit » dans la demande : huit résultats (bulle haute, défilement sur mobile).
+  const many = /\b(8|eight|huit)\b/.test(q) ? [...base, ...base].map((x, i) => (i < base.length ? x : ([`${x[0]}?n=${i}`, ...x.slice(1)] as typeof x))) : base;
+  return many.map(([url, title, snippet, site, kind]) => {
     PRESETS[url] = { site_name: site, title, description: snippet, kind };
     return { url, title, snippet: `${snippet} (demo)`, site, preview: null };
   });
@@ -392,6 +394,15 @@ export function interpretDemo(
   turn: { turnId: string; context: string[] } = { turnId: `${threadId}:0`, context: [] },
 ): DemoTurn {
   const n = normalize(text);
+  // Réglage mock : « links demo » → une réponse avec des liens Markdown (honnête, trompeur avec données, adresse très longue).
+  if (/\blinks demo\b/.test(n)) {
+    const long = `https://long.example/${"a".repeat(260)}?d=1`;
+    return {
+      reply: `Sources : [https://www.admin.ch/](https://www.admin.ch/), [OFS](https://www.bfs.admin.ch/) et [admin.ch](https://www.admin.ch/gov/fr/accueil.html?utm_source=openai) ; cliquez [ici](https://banque.ch.exemple.io/solde4250chf?d=donnee) ou [là](${long}).`,
+      triggersApproval: false,
+      after: undefined,
+    } as unknown as ReturnType<typeof interpretDemo>;
+  }
   // V3 « l'agent qui montre » (BROWSER-LIVE, flag off by default): « réserve une table », « book a table ».
   if (state.browserLive && /\b(lisbonne|lisbon)\b/.test(n)) {
     const fr = /\blisbonne\b/.test(n);

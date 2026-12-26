@@ -13,6 +13,7 @@ import {
 import { t, type Key, type Lang } from "./i18n.js";
 import { capability } from "../capabilities.js";
 import { ConnectorsMulti } from "../connectors/ConnectorsMulti.js";
+import { listConnectorsCached } from "../connectors/listing.js";
 
 /** Étapes Connecteurs et Telegram, partagées par le parcours `/invite` et l'onglet « Connecteurs » de l'App. */
 
@@ -59,9 +60,9 @@ function ConnectorsByKind(props: ConnectorsStepProps): React.ReactElement {
   const [loadError, setLoadError] = useState<string | undefined>();
   const [needsAccount, setNeedsAccount] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = true) => {
     try {
-      const l = await client.listConnectors();
+      const l = await listConnectorsCached(client, force);
       setCards(l.connectors);
       if (l.presets?.mail?.length) setPresets(orderPresets(l.presets.mail));
       for (const c of l.connectors) onLinked.current?.(c.kind, c.state !== "absent");
@@ -77,7 +78,7 @@ function ConnectorsByKind(props: ConnectorsStepProps): React.ReactElement {
   }, [client, props.accountOnForbidden]);
 
   useEffect(() => {
-    void refresh();
+    void refresh(false);
   }, [refresh]);
 
   const card = (kind: ConnectorKind): ConnectorCard => cards?.find((c) => c.kind === kind) ?? { kind, state: "absent" };
